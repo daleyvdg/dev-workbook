@@ -14,8 +14,12 @@ are minor.
 
 ## [Unreleased]
 
+## [4.2.0] — 2026-12-17
+
 ### Added
 
+- **`/log-work` keeps the contribution summary current.** After the close-out, when the logged work carries a `Case study:` flag, starts a new major effort or changes an effort's outcome, it updates `Contributions/<project>.md` by summarize-contribution's Updating rules (or creates it when missing). Routine work is skipped, and the report line says which happened.
+- **Ingesting a project seeds its contribution summary.** `ingest-project-docs` ends Step 5 by creating `Contributions/<Repo>.md` from the git history and the ingested sources, or updating an existing one; it is skipped when the user has no authored commits in the repo.
 - **Windows, under Git Bash.** The hooks, the `dev-workbook` command and the desktop extension run on Windows with Git for Windows, Python 3 and jq; see the README's Windows section.
   - **Python.** The hooks and the command use the first of `python3`, `python` and `py` that runs Python 3, so the Microsoft Store's `python3` alias, which runs nothing, is passed over; `DEVWB_PYTHON` names one. `bin/dev-workbook` starts as a short `sh` launcher for the same reason, and `bin/devwb` is a script rather than a symlink.
   - **Line endings.** `.gitattributes` keeps every text file LF, whatever `core.autocrlf` says: a CRLF checkout broke every hook.
