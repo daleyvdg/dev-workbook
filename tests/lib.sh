@@ -45,6 +45,7 @@ tool_link() {
 # is put in <dir>, but no Python, and TOOLS_BASH to the bash to run under it. Under Git Bash a
 # folder of wrapper scripts can hang under `env -i`, and Git's own tool folders hold no Python, so
 # there they follow the folder instead.
+# shellcheck disable=SC2034  # TOOLS_PATH and TOOLS_BASH are read by the calling test
 tools_only() {
   local dir="$1" c p; shift
   mkdir -p "$dir"
