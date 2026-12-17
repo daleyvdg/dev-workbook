@@ -1,1 +1,4 @@
-dev-workbook
+#!/bin/sh
+# The short alias of dev-workbook. A script, not a symlink: Git on Windows checks a symlink out as
+# a text file holding its target, which runs nothing.
+exec "$(dirname "$0")/dev-workbook" "$@"

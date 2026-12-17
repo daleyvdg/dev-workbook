@@ -37,6 +37,7 @@ note is moved before any link is rewritten, so a failed move leaves every note a
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -67,14 +68,14 @@ def quote(text: str, limit: int = 200) -> str:
 
 def is_versioned(vault: Path) -> bool:
     r = subprocess.run(["git", "-C", str(vault), "rev-parse", "--is-inside-work-tree"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode == 0 and r.stdout.strip() == "true"
 
 
 def is_tracked(vault: Path, rel: str) -> bool:
     """`git mv` refuses an untracked file — after the links are already rewritten — so check first."""
     r = subprocess.run(["git", "-C", str(vault), "ls-files", "--error-unmatch", "--", rel],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode == 0
 
 
@@ -136,16 +137,21 @@ def rewrite_supersession(text: str, old: str, new: str, flags: int = 0) -> str:
 
 def in_vault(vault: Path, rel: str) -> Path:
     """vault/rel, or ValueError when rel could leave the vault: absolute, `..`, a dot-directory,
-    or any existing part of it a symlink."""
+    or any existing part of it a symlink. `anchor`, not `is_absolute()`: on Windows `/etc/hosts` and
+    `C:x` are not absolute, yet joining either to the vault leaves it."""
     p = Path(rel)
-    if not rel or p.is_absolute() or any(part in ("", ".", "..") or part.startswith(".")
-                                         for part in p.parts):
+    if not rel or p.anchor or any(part in ("", ".", "..") or part.startswith(".") or (os.name == "nt" and ":" in part)
+                                  for part in p.parts):
         raise ValueError(f"not a path inside the vault: {quote(rel)}")
     cur = vault
     for part in p.parts:
         cur = cur / part
         if cur.is_symlink():
             raise ValueError(f"refusing a path through a symlink: {quote(rel)}")
+    try:
+        cur.resolve().relative_to(vault.resolve())
+    except (OSError, ValueError):
+        raise ValueError(f"not a path inside the vault: {quote(rel)}") from None
     return cur
 
 
@@ -170,7 +176,7 @@ class Matcher:
             self._by_last.setdefault(path.lower().rsplit("/", 1)[-1], []).append(path)
         self.old_rel = nfc(rel.with_suffix("").as_posix())
         # Path prefixes that can only mean this note: its own folder, and its workspace root.
-        folders = [nfc(str(rel.parent))] + ([nfc(str(self.ws))] if self.ws else [])
+        folders = [nfc(rel.parent.as_posix())] + ([nfc(self.ws.as_posix())] if self.ws else [])
         self.prefixes = set()
         for f in folders:
             if f and f != ".":
@@ -291,7 +297,7 @@ def rename(vault: Path, old: str, new: str, dry_run: bool = False) -> tuple[int,
     # itself) then goes to its new path.
     dst.parent.mkdir(parents=True, exist_ok=True)
     if is_versioned(vault) and is_tracked(vault, old):
-        r = subprocess.run(["git", "-C", str(vault), "mv", "--", old, new], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", str(vault), "mv", "--", old, new], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             raise ValueError(f"git mv failed: {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else r.returncode}")
     else:

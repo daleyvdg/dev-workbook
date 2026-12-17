@@ -57,7 +57,7 @@ def listed(paths: list[str]) -> str:
 def git(vault: Path, *args: str) -> subprocess.CompletedProcess:
     # Literal pathspecs: a note's name may hold glob characters, which git would expand.
     return subprocess.run(["git", "--literal-pathspecs", "-C", str(vault), *args],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def check_location(vault: Path, rel: str) -> None:

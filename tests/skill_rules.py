@@ -47,7 +47,7 @@ def skill_files(skill):
         for name in files:
             p = os.path.join(root, name)
             with open(p, encoding="utf-8") as f:
-                out[os.path.relpath(p, skill)] = f.read().lower()
+                out[os.path.relpath(p, skill).replace(os.sep, "/")] = f.read().lower()
     return out
 
 
@@ -347,7 +347,7 @@ def check_links():
             if not name.endswith(".md"):
                 continue
             path = os.path.join(dirpath, name)
-            rel = os.path.relpath(path, REPO)
+            rel = os.path.relpath(path, REPO).replace(os.sep, "/")
             with open(path, encoding="utf-8") as f:
                 text = f.read()
             # drop fenced blocks and inline code before looking for links

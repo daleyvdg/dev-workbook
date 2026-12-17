@@ -17,10 +17,10 @@ It runs under Claude Code today, and the vault reads in any wikilink-aware markd
 
 ## Prerequisites
 
-- **macOS or Linux.** The hooks are bash scripts; Windows is supported only under WSL, which is untested.
+- **macOS, Linux or Windows.** The hooks are bash scripts. On Windows they run in the Git Bash that comes with [Git for Windows](https://gitforwindows.org), which Claude Code uses for hooks anyway; see [Windows](#windows) below.
 - **`git`** — for vault version control. Optional: without it the sync hooks do nothing and `condense-vault` condenses rather than deletes.
 - **`jq`** — used by the hooks to read hook input.
-- **`python3`** — required by the `SessionEnd` maintenance hook. Without it that hook exits silently and indexes are simply not refreshed.
+- **`python3`** — required by the `SessionEnd` maintenance hook. Without it that hook exits silently and indexes are simply not refreshed. Any Python 3 on PATH as `python3`, `python` or `py` will do; `DEVWB_PYTHON` names one explicitly.
 - **[graphify](https://github.com/Graphify-Labs/graphify)** and the **[Excalidraw](https://github.com/zsviczian/obsidian-excalidraw-plugin) Obsidian plugin** are optional. When a repo has a graphify graph, the skills use it to map the repo's areas, answer structural questions and show which parts of a system you changed; with Excalidraw in the vault, diagrams can be editable drawings. Without them nothing changes. See [`integrations.md`](skills/manage-project-workspaces/reference/integrations.md).
 - **A viewer** is optional. The vault is plain markdown on disk with `[[wikilinks]]`; [Obsidian](https://obsidian.md) and [Foam](https://foambubble.github.io/foam/) (VS Code) both read it, and links are written so either resolves them the same way.
 
@@ -64,6 +64,32 @@ echo "$HOME/code" > ~/.config/dev-workbook/code-root
 Skip this if your repos are already in `~/code`. A repo living outside the root is recorded with its absolute path instead, so the root never becomes a hard constraint.
 
 Why it exists: an absolute path like `/Users/ada/code/app` is only correct on one machine, and a vault that syncs between two of them ends up with rows that flip back and forth. Storing the machine-specific part once, in config, keeps the vault machine-independent — and keeps your directory layout out of your notes.
+
+### Windows
+
+Windows runs the same hooks and commands under Git Bash. Set up once:
+
+```powershell
+winget install -e --id Git.Git
+winget install -e --id Python.Python.3.13
+winget install -e --id jqlang.jq
+```
+
+Then, in Git Bash, point at your vault as in step 1 (`$HOME/...` is fine: it is written as `/c/Users/...`, which the Python tools read as `C:/Users/...`; a `C:\...` path works too):
+
+```bash
+mkdir -p ~/.config/dev-workbook
+echo "$HOME/path/to/your/vault" > ~/.config/dev-workbook/vault
+```
+
+What is different on Windows, and handled for you:
+
+- **`python3` is often the Microsoft Store alias**, which is on PATH but runs nothing. The hooks and the `dev-workbook` command try `python3`, `python` and `py` in turn and use the first that actually runs Python 3.
+- **Line endings.** Git for Windows checks files out with CRLF by default, which breaks bash scripts. The repo's `.gitattributes` keeps them LF whatever `core.autocrlf` says.
+- **Text is UTF-8** (`PYTHONUTF8=1`), not the ANSI code page, so notes with emoji or non-Latin titles read and write the same as elsewhere.
+- **The vault lock** is a byte-range lock instead of `flock`, and a child process inherits it by a token instead of a descriptor; it still drops when its holder dies.
+- **The session-end push** runs in the background as elsewhere. If Windows ends it with the session, the next session start commits and pushes what it left, as it does after any interrupted push.
+- **Symlinks.** Without Developer Mode, Windows does not let ordinary users create symlinks, and Git checks a symlink out as a small text file. The `ln -s` install below therefore needs Developer Mode; the marketplace install does not.
 
 ### 2. Install the plugin
 
@@ -177,7 +203,7 @@ The extension is a local server that runs on your computer, using the vault set 
   - any other write is pushed after 5 quiet minutes (set `DEVWB_APP_IDLE_MINUTES`), or when Desktop quits
   - if Desktop is killed first, the next session start on that computer commits what was left
 - **Not in the app:** setting up a repo workspace, ingesting a repo's docs, condensing the vault, contribution summaries, and renaming or deleting notes. Use a coding agent for those.
-- **Requirements:** `python3` 3.9 or later on macOS or Linux (macOS's own `/usr/bin/python3` is enough), and a vault already set up by the plugin.
+- **Requirements:** Python 3.9 or later — `python3` on macOS or Linux (macOS's own `/usr/bin/python3` is enough), `python` on Windows — and a vault already set up by the plugin.
 - **Updates:** the extension does not update itself. Install the new `.mcpb` from each release. An older extension refuses to write to a vault a newer plugin version has claimed.
 
 To build it from a clone: `python3 scripts/build_mcpb.py` writes `dist/dev-workbook-<version>.mcpb`.

@@ -25,11 +25,24 @@ sh_root()  { in_home "$1" "${@:2}" -- bash -c ". '$HOOKS/lib.sh'; resolve_code_r
 py_vault() { in_home "$1" "${@:2}" -- python3 "$CLI" vault-path; }
 py_root()  { in_home "$1" "${@:2}" -- python3 "$CLI" code-root; }
 
+# canon <path> — one spelling of a path for comparing. Under Git Bash the shell prints /c/x or
+# /tmp/x, Python C:\x, and Git Bash hands Python a made-up /env/x as C:/Program Files/Git/env/x;
+# cygpath -m spells them all C:/... Elsewhere the path as it is.
+canon() {
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) printf '%s' "$1"; return ;; esac
+  case "$1" in
+    *dev-workbook-vault-path-must-be-absolute) printf '%s' /dev/null/dev-workbook-vault-path-must-be-absolute ;;
+    '') ;;
+    *) cygpath -m "$1" ;;
+  esac
+}
+assert_path_eq() { assert_eq "$(canon "$1")" "$(canon "$2")" "$3"; }
+
 # check_both <name> <want> <home> [env...] — shell and Python must both resolve to want.
 check_both() {
   local name="$1" want="$2"; shift 2
-  assert_eq "$want" "$(sh_vault "$@")" "shell: $name"
-  assert_eq "$want" "$(py_vault "$@")" "python: $name"
+  assert_path_eq "$want" "$(sh_vault "$@")" "shell: $name"
+  assert_path_eq "$want" "$(py_vault "$@")" "python: $name"
 }
 
 # ---------------------------------------------------------------------------
@@ -91,26 +104,26 @@ check_both 'DEVWB_VAULT wins over OBSIDIAN_VAULT' "/new/env" "$h" OBSIDIAN_VAULT
 h="$TEST_TMP/h-pre3-root"; mkdir -p "$h/.config/claudesidion"
 # shellcheck disable=SC2088  # a literal ~ is what the config file holds
 printf '~/oldroot\n' > "$h/.config/claudesidion/code-root"
-assert_eq "$h/oldroot" "$(sh_root "$h")" 'shell: old XDG code-root is read'
-assert_eq "$h/oldroot" "$(py_root "$h")" 'python: old XDG code-root is read'
+assert_path_eq "$h/oldroot" "$(sh_root "$h")" 'shell: old XDG code-root is read'
+assert_path_eq "$h/oldroot" "$(py_root "$h")" 'python: old XDG code-root is read'
 
 # ---------------------------------------------------------------------------
 section 'Code root resolves the same way'
 # ---------------------------------------------------------------------------
 
 h="$TEST_TMP/h-root"; mkdir -p "$h/.claude"
-assert_eq "$h/code" "$(sh_root "$h")" 'shell: default code root'
-assert_eq "$h/code" "$(py_root "$h")" 'python: default code root'
+assert_path_eq "$h/code" "$(sh_root "$h")" 'shell: default code root'
+assert_path_eq "$h/code" "$(py_root "$h")" 'python: default code root'
 # shellcheck disable=SC2088  # a literal ~ is what the config file holds
 printf '~/src\n' > "$h/.claude/code-root"
-assert_eq "$h/src" "$(sh_root "$h")" 'shell: legacy code-root file'
-assert_eq "$h/src" "$(py_root "$h")" 'python: legacy code-root file'
+assert_path_eq "$h/src" "$(sh_root "$h")" 'shell: legacy code-root file'
+assert_path_eq "$h/src" "$(py_root "$h")" 'python: legacy code-root file'
 mkdir -p "$h/.config/dev-workbook"
 # shellcheck disable=SC2088  # a literal ~ is what the config file holds
 printf '~/projects\n' > "$h/.config/dev-workbook/code-root"
-assert_eq "$h/projects" "$(sh_root "$h")" 'shell: XDG code-root wins'
-assert_eq "$h/projects" "$(py_root "$h")" 'python: XDG code-root wins'
-assert_eq "/env/root" "$(py_root "$h" CODE_ROOT=/env/root)" 'python: CODE_ROOT wins'
+assert_path_eq "$h/projects" "$(sh_root "$h")" 'shell: XDG code-root wins'
+assert_path_eq "$h/projects" "$(py_root "$h")" 'python: XDG code-root wins'
+assert_path_eq "/env/root" "$(py_root "$h" CODE_ROOT=/env/root)" 'python: CODE_ROOT wins'
 
 # ---------------------------------------------------------------------------
 section 'Hooks use the shared resolver'
@@ -151,10 +164,14 @@ assert_file_exists "$v/Projects/Alpha/TopicIndex.md" 'maintain regenerates index
 
 # Through a symlink on PATH, the way a standalone skill install reaches it.
 mkdir -p "$TEST_TMP/bin"
-ln -s "$CLI" "$TEST_TMP/bin/dev-workbook"
-assert_eq "$(python3 "$CLI" lint --vault "$v" --count)" \
-  "$(PATH="$TEST_TMP/bin:$PATH" dev-workbook lint --vault "$v" --count)" \
-  'works through a symlink on PATH'
+ln -s "$CLI" "$TEST_TMP/bin/dev-workbook" 2>/dev/null
+if [ -L "$TEST_TMP/bin/dev-workbook" ]; then
+  assert_eq "$(python3 "$CLI" lint --vault "$v" --count)" \
+    "$(PATH="$TEST_TMP/bin:$PATH" dev-workbook lint --vault "$v" --count)" \
+    'works through a symlink on PATH'
+else    # Windows without Developer Mode: ln -s makes a copy
+  skip 'works through a symlink on PATH' 'this system cannot make symlinks'
+fi
 assert_eq "$(python3 "$CLI" lint --vault "$v" --count)" \
   "$("$REPO_ROOT/bin/devwb" lint --vault "$v" --count)" \
   'the devwb alias is the same command'

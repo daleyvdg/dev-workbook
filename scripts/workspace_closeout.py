@@ -55,6 +55,7 @@ from pathlib import Path, PurePosixPath
 HOOKS = Path(__file__).resolve().parent.parent / "hooks"
 sys.path.insert(0, str(HOOKS))
 
+import dev_workbook_paths  # noqa: E402
 import vault_lock  # noqa: E402
 import vault_maintain  # noqa: E402
 import vault_spool  # noqa: E402
@@ -522,7 +523,8 @@ def commit(vault: Path, out: dict[str, str], changed: bool) -> list[str]:
         # Under a lock this process inherited (the app's), the hook's commit phase takes it by
         # descriptor instead of waiting for its own parent; otherwise it takes the lock itself.
         env, fds = vault_lock.child_args(vault, {**os.environ, "DEVWB_VAULT": str(vault), "DEVWB_NO_RELAY": "1"})
-        r = subprocess.run(["bash", str(HOOKS / "vault-push.sh")], capture_output=True, text=True, timeout=120,
+        r = subprocess.run([dev_workbook_paths.bash_exe(), str(HOOKS / "vault-push.sh")], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=120,
                            env=env, pass_fds=fds)
         lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
     except (OSError, subprocess.TimeoutExpired) as e:

@@ -18,7 +18,9 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 // STUB_MODE: ok (default), fail (exit 1), slow (sleep 0.3s first).
 const STUB = `#!/usr/bin/env bash
 [ "\${STUB_MODE-}" = slow ] && sleep 0.3
-printf '%s %s\\n' "$*" "$PWD" >> "$STUB_LOG"
+# Git Bash spells the directory /tmp/x; the test compares Node's own spelling.
+dir="$PWD"; command -v cygpath >/dev/null 2>&1 && dir="$(cygpath -w "$dir")"
+printf '%s %s\\n' "$*" "$dir" >> "$STUB_LOG"
 [ "\${STUB_MODE-}" = fail ] && exit 1
 [ "$1" = start ] && printf 'VAULT CONTEXT\\n'
 exit 0

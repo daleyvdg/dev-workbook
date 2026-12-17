@@ -14,6 +14,19 @@ are minor.
 
 ## [Unreleased]
 
+### Added
+
+- **Windows, under Git Bash.** The hooks, the `dev-workbook` command and the desktop extension run on Windows with Git for Windows, Python 3 and jq; see the README's Windows section.
+  - **Python.** The hooks and the command use the first of `python3`, `python` and `py` that runs Python 3, so the Microsoft Store's `python3` alias, which runs nothing, is passed over; `DEVWB_PYTHON` names one. `bin/dev-workbook` starts as a short `sh` launcher for the same reason, and `bin/devwb` is a script rather than a symlink.
+  - **Line endings.** `.gitattributes` keeps every text file LF, whatever `core.autocrlf` says: a CRLF checkout broke every hook.
+  - **Paths.** The Python tools read a Git Bash path (`/c/Users/me/Vault`) in a config file as `C:/Users/me/Vault`, and the hooks accept `C:\...` and `C:/...`; on Windows the Python tools take the home folder from `HOME`, as the hooks do.
+  - **Text** is UTF-8 everywhere (`PYTHONUTF8=1`, explicit encodings on every `git` call), and the Python tools print `\n`-terminated lines that the hooks read without a stray `\r`.
+  - **The vault lock** uses a byte-range lock where there is no `flock`, and a child inherits it by a token instead of a descriptor. Whether a lock holder or a background session is alive is asked of Windows directly: `os.kill(pid, 0)` there ends the process.
+  - **Maintenance time limits** use a native timer where there is no `SIGALRM`, so a runaway topic pattern is still cut off.
+  - **Hooks run in Git Bash**, never in WSL's `bash.exe`, which Windows would find first.
+  - **The OpenCode adapter** runs the CLI through Git Bash on Windows, where Node cannot start a script by its first line.
+  - **`log-command.sh`** reads its input in one go under Git Bash, where bash's `read` takes a pipe a byte at a time (6 s for a 3 MB prompt, now under 0.2 s).
+
 ## [4.1.0] — 2026-12-17
 
 ### Added

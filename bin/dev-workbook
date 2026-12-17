@@ -1,5 +1,23 @@
-#!/usr/bin/env python3
-"""dev-workbook — one command for every tool the skills and hooks run.
+#!/bin/sh
+''':'
+# A shell launcher, then Python: sh runs these lines and re-runs the file with a Python 3 that works;
+# Python reads them as a string. `#!/usr/bin/env python3` is not enough on Windows, where python3 can
+# be the Microsoft Store alias, which is on PATH and runs nothing. DEVWB_PYTHON names one to use.
+for py in ${DEVWB_PYTHON:+"$DEVWB_PYTHON"} python3 python py; do
+  if command -v "$py" >/dev/null 2>&1 \
+    && "$py" -c 'import sys; sys.exit(sys.version_info[0] < 3)' >/dev/null 2>&1; then
+    PYTHONUTF8="${PYTHONUTF8:-1}" DEVWB_PYTHON="$py"
+    export PYTHONUTF8 DEVWB_PYTHON
+    exec "$py" "$0" "$@"
+  fi
+done
+echo "dev-workbook: no Python 3 found on PATH (tried python3, python and py)" >&2
+exit 127
+'''
+
+from __future__ import annotations
+
+__doc__ = """dev-workbook — one command for every tool the skills and hooks run.
 
     dev-workbook vault-path                      print the resolved vault path
     dev-workbook unmanaged [--vault P] [--approve [NAME ...]]
@@ -70,8 +88,6 @@ instead; put it on PATH with `ln -s <plugin root>/bin/dev-workbook ~/.local/bin/
 rest of the plugin through that symlink.
 """
 
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 
@@ -115,8 +131,8 @@ def run_hooks(names: tuple[str, ...], fmt: str = "plain") -> list[str]:
     out = []
     for name in names:
         try:
-            r = subprocess.run(["bash", str(ROOT / "hooks" / name)], env=env, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, timeout=120)
+            r = subprocess.run([paths.bash_exe(), str(ROOT / "hooks" / name)], env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         except (OSError, subprocess.TimeoutExpired):
             continue                       # fail open, like the hooks themselves
         if r.stdout.strip():
@@ -295,4 +311,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    paths.lf_stdio()
     sys.exit(main(sys.argv[1:]))

@@ -22,6 +22,7 @@ sys.path[:0] = [str(ROOT / "hooks"), str(ROOT / "scripts")]
 
 import workspace_brief as wb  # noqa: E402
 import workspace_context as wc  # noqa: E402
+from _platform import SYMLINKS, skip  # noqa: E402
 
 PASS = 0
 FAIL: list[str] = []
@@ -274,10 +275,13 @@ first, body, _ = run(unstructured, alpha, "--workspace", "Projects/Alpha", code_
 check(first["error"] != "-" and body == [], "--workspace rejects an unstructured folder", str(first))
 (TMP / "outside" / "Alpha").mkdir(parents=True)
 (TMP / "outside" / "Alpha" / ".vault-config.json").write_text("{}")
-linked = make_vault("linked")
-(linked / "Projects" / "Escape").symlink_to(TMP / "outside" / "Alpha")
-first, body, _ = run(linked, alpha, "--workspace", "Projects/Escape", code_root=CODE)
-check(first["error"] != "-" and body == [], "--workspace rejects a symlink out of the vault", str(first))
+if SYMLINKS:
+    linked = make_vault("linked")
+    (linked / "Projects" / "Escape").symlink_to(TMP / "outside" / "Alpha")
+    first, body, _ = run(linked, alpha, "--workspace", "Projects/Escape", code_root=CODE)
+    check(first["error"] != "-" and body == [], "--workspace rejects a symlink out of the vault", str(first))
+else:
+    skip("--workspace rejects a symlink out of the vault")
 
 trial_vault = make_vault("trial", rows="| alpha | [[Alpha/Overview]] |\n\n## Trial workspaces\n\n| Repo path | Workspace |\n|---|---|\n"
                                        "| alpha | [[AlphaTrial/Overview]] |\n")

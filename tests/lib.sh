@@ -24,6 +24,61 @@ trap 'rm -rf "$TEST_TMP"' EXIT
 
 ok() { PASS=$((PASS + 1)); printf '  \033[32mok\033[0m   %s\n' "$1"; }
 
+# skip <name> <why> — a case this platform cannot run; counted neither way.
+skip() { printf '  \033[33mskip\033[0m %s (%s)\n' "$1" "$2"; }
+
+# on_windows — true under Git Bash, MSYS2 or Cygwin.
+on_windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac; return 1; }
+
+# tool_link <tool path> <link> — put a tool into a PATH folder of its own. A symlink, except under
+# Git Bash, where `ln -s` copies and a copied bash.exe or awk.exe cannot load the MSYS runtime from
+# beside its original: there a script that runs the original by its full path.
+tool_link() {
+  if on_windows; then
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$1" > "$2" && chmod +x "$2"
+  else
+    ln -sf "$1" "$2"
+  fi
+}
+
+# tools_only <dir> <tool...> — set TOOLS_PATH to a PATH holding the named tools and whatever else
+# is put in <dir>, but no Python, and TOOLS_BASH to the bash to run under it. Under Git Bash a
+# folder of wrapper scripts can hang under `env -i`, and Git's own tool folders hold no Python, so
+# there they follow the folder instead.
+tools_only() {
+  local dir="$1" c p; shift
+  mkdir -p "$dir"
+  if on_windows; then
+    TOOLS_PATH="$dir:/usr/bin:/mingw64/bin"
+    TOOLS_BASH="$BASH"
+    return
+  fi
+  for c in "$@"; do
+    p="$(command -v "$c" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "$dir/$c"
+  done
+  TOOLS_PATH="$dir"
+  TOOLS_BASH="$dir/bash"
+}
+
+# OS_ENV — what `env -i` must keep for a native Windows program to run at all (git.exe cannot
+# start its own helpers without SYSTEMROOT); empty elsewhere. Use: env -i "${OS_ENV[@]}" ...
+OS_ENV=()
+if on_windows; then
+  for _var in SYSTEMROOT WINDIR TEMP TMP; do
+    [ -n "${!_var-}" ] && OS_ENV+=("$_var=${!_var}")
+  done
+  unset _var
+fi
+
+# native_path <path> — the path as the OS spells it, for writing into a file a Windows program
+# reads (a Python hook script, say): Git Bash converts paths in arguments and the environment, but
+# not in a file's contents. Elsewhere the path as it is.
+native_path() { if on_windows; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+
+# os_pid <pid> — the pid the OS knows a shell process by. Under Git Bash $$ is an MSYS pid, and
+# Windows (and Python there) knows the process by another number, /proc/<pid>/winpid.
+os_pid() { if [ -r "/proc/$1/winpid" ]; then cat "/proc/$1/winpid"; else printf '%s\n' "$1"; fi; }
+
 nope() {
   FAIL=$((FAIL + 1))
   FAILED_NAMES+=("$1")
@@ -154,31 +209,37 @@ run_hook_no_vault() {
 # hold_vault_lock <vault> — hold the vault lock (hooks/vault_lock.py) in a background process, under
 # the isolated HOME the hooks run with, until release_vault_lock. Returns once the holder says it
 # holds it (the barrier), so no test sleeps to wait for it.
+# The handshake is two plain files, not FIFOs: under Git Bash a FIFO is MSYS's own, and a Windows
+# python.exe cannot read one as its stdin.
 hold_vault_lock() {
-  local in="$TEST_TMP/hold.in.$$" out="$TEST_TMP/hold.out.$$" line
+  local out="$TEST_TMP/hold.out.$$" release="$TEST_TMP/hold.release.$$" line="" tries=200
   mkdir -p "$TEST_TMP/home.$$"
-  rm -f "$in" "$out"
-  mkfifo "$in" "$out"
+  rm -f "$out" "$release"
   HOME="$TEST_TMP/home.$$" python3 -c '
-import sys
+import os, sys, time
 sys.path.insert(0, sys.argv[1])
 import vault_lock
 from pathlib import Path
 with vault_lock.locked(Path(sys.argv[2]), who="rename"):
-    print("held", flush=True)
-    sys.stdin.readline()
-' "$HOOKS" "$1" <"$in" >"$out" &
+    with open(sys.argv[3], "w", newline="\n") as fh:
+        fh.write("held\n")
+    while not os.path.exists(sys.argv[4]):
+        time.sleep(0.02)
+' "$HOOKS" "$1" "$out" "$release" </dev/null &
   HOLDER_PID=$!
-  exec 7>"$in"
-  read -r line <"$out"
+  while [ "$tries" -gt 0 ]; do
+    [ -s "$out" ] && { read -r line <"$out"; break; }
+    kill -0 "$HOLDER_PID" 2>/dev/null || break
+    tries=$((tries - 1))
+    sleep 0.05
+  done
   [ "$line" = held ] || nope 'hold_vault_lock: the holder did not take the lock' "$line"
 }
 
 release_vault_lock() {
-  printf '\n' >&7
-  exec 7>&-
+  : > "$TEST_TMP/hold.release.$$"
   wait "$HOLDER_PID" 2>/dev/null
-  rm -f "$TEST_TMP/hold.in.$$" "$TEST_TMP/hold.out.$$"
+  rm -f "$TEST_TMP/hold.out.$$" "$TEST_TMP/hold.release.$$"
 }
 
 # Convenience git queries against a fixture vault.

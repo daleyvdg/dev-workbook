@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import session_tokens as st  # noqa: E402
+from _platform import SYMLINKS, WINDOWS, skip  # noqa: E402
 
 PASS = 0
 FAIL: list[str] = []
@@ -44,7 +45,8 @@ atexit.register(shutil.rmtree, TMP, ignore_errors=True)  # cleaned up even if a 
 VAULT = TMP / "Vault"
 VAULT.mkdir()
 LINK = TMP / "vault-link"
-LINK.symlink_to(VAULT)
+if SYMLINKS:
+    LINK.symlink_to(VAULT)
 CACHE = "/u/.claude/plugins/cache/dev-workbook/dev-workbook/3.4.0/skills"
 CACHE_OLD = "/u/.claude/plugins/cache/claudesidion/3.0.2/skills"
 REPO_SKILLS = "/u/code/dev-workbook/skills"
@@ -228,11 +230,14 @@ r = only(d)
 check(r["vault_calls"] == 5 and r["vault_result_bytes"] == 1 + 2 + 3 + 7 + 1,
       "Read, Edit, Bash, $DEVWB_VAULT and Grep calls count; a non-vault Bash and Vault2 do not", str(r))
 
-d = fresh("link")
-write(d, "s1", [assistant([call("v1", "Read", file_path=f"{VAULT}/a.md")]), result("v1", "1"),
-                assistant([call("v2", "Read", file_path=f"{LINK}/b.md")]), result("v2", "1")])
-check(only(d, vault=LINK)["vault_calls"] == 2 and only(d, vault=VAULT)["vault_calls"] == 2,
-      "a symlinked vault path counts, whichever form is given")
+if SYMLINKS:
+    d = fresh("link")
+    write(d, "s1", [assistant([call("v1", "Read", file_path=f"{VAULT}/a.md")]), result("v1", "1"),
+                    assistant([call("v2", "Read", file_path=f"{LINK}/b.md")]), result("v2", "1")])
+    check(only(d, vault=LINK)["vault_calls"] == 2 and only(d, vault=VAULT)["vault_calls"] == 2,
+          "a symlinked vault path counts, whichever form is given")
+else:
+    skip("a symlinked vault path counts, whichever form is given")
 
 d = fresh("tilde")
 home = TMP / "home"
@@ -406,14 +411,15 @@ check(rc == 2 and "not a directory" in err, "a missing --transcripts folder is a
 print("\nCommand wiring")
 d = fresh("cli")
 write(d, "s1", [vault_read("t1"), result("t1", "12")])
-p = subprocess.run([str(ROOT / "bin" / "dev-workbook"), "tokens", "--transcripts", str(d),
+LAUNCH = [sys.executable] if WINDOWS else []     # Windows cannot exec a #! script; the launcher is Python too
+p = subprocess.run([*LAUNCH, str(ROOT / "bin" / "dev-workbook"), "tokens", "--transcripts", str(d),
                     "--vault", str(VAULT), "--json"], capture_output=True, text=True)
 try:
     cli = json.loads(p.stdout)
 except json.JSONDecodeError:
     cli = None
 check(p.returncode == 0 and cli and cli[0]["vault_calls"] == 1, "dev-workbook tokens runs the measurement", p.stderr)
-h = subprocess.run([str(ROOT / "bin" / "dev-workbook"), "tokens", "--help"], capture_output=True, text=True)
+h = subprocess.run([*LAUNCH, str(ROOT / "bin" / "dev-workbook"), "tokens", "--help"], capture_output=True, text=True)
 check(h.returncode == 0 and all(o in h.stdout for o in ("--since", "--sessions", "--repo", "--transcripts",
                                                         "--vault", "--by", "--json")),
       "dev-workbook tokens --help lists the options")

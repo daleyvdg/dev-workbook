@@ -16,9 +16,14 @@
 set -u
 export LC_ALL=C
 
-# The builtin read, not cat: nothing outside bash is needed before the parser check.
+# The builtin read, not cat: nothing outside bash is needed before the parser check. Except under
+# Git Bash (and Cygwin), where read takes a pipe one system call per byte, 6 s for a 3 MB prompt,
+# and cat a buffer at a time; a PATH without cat still falls back to read.
 input=""
-IFS= read -r -d '' input || true
+case "${OSTYPE-}" in
+  msys*|cygwin*) command -v cat >/dev/null 2>&1 && input="$(cat)" ;;
+esac
+[ -n "$input" ] || IFS= read -r -d '' input || true
 # Cheap exit for the common case, before any parsing: a JSON string holding `/log-work` holds `log-work`
 # whether or not the slash is escaped (`\/log-work`).
 case "$input" in *log*) ;; *) exit 0 ;; esac
@@ -30,7 +35,9 @@ if command -v jq >/dev/null 2>&1; then
   prompt="$(printf '%s' "$input" | jq -r '.prompt | select(type == "string")' 2>/dev/null)" || exit 0
 else
   py=""
-  for cand in python3 python; do
+  # `command -v` alone is not enough: on Windows python3 can be the Microsoft Store alias, which
+  # is on PATH and runs nothing. The version probe below rules it out.
+  for cand in python3 python py; do
     if command -v "$cand" >/dev/null 2>&1 \
       && "$cand" -c 'import sys; sys.exit(sys.version_info[0] < 3)' >/dev/null 2>&1; then
       py="$cand"; break

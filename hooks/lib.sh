@@ -19,6 +19,29 @@
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
   GIT_COMMON_DIR GIT_NAMESPACE GIT_PREFIX
 
+# Python reads and writes UTF-8 whatever the locale (the default from Python 3.15). Windows' own
+# default is the ANSI code page, which cannot read a note with an emoji or a CJK title in it.
+export PYTHONUTF8="${PYTHONUTF8:-1}"
+
+# devwb_python — print a Python 3 that runs, or fail. Found once per process tree and exported as
+# DEVWB_PYTHON, which also lets a user name one. `command -v python3` is not enough: on Windows it
+# can be the Microsoft Store alias, which exists on PATH and exits without running anything.
+devwb_python() {
+  local py
+  if [ -z "${DEVWB_PYTHON+x}" ]; then
+    DEVWB_PYTHON=""
+    for py in python3 python py; do
+      if command -v "$py" >/dev/null 2>&1 \
+        && "$py" -c 'import sys; sys.exit(sys.version_info[0] < 3)' >/dev/null 2>&1; then
+        DEVWB_PYTHON="$py"
+        break
+      fi
+    done
+    export DEVWB_PYTHON
+  fi
+  [ -n "$DEVWB_PYTHON" ] && printf '%s' "$DEVWB_PYTHON"
+}
+
 # read_path_file <file> — print the file's first line, trimmed and ~-expanded; fail if empty.
 read_path_file() {
   local value
@@ -67,6 +90,13 @@ absolute_path() {
   esac
   case "$value" in
     /*) printf '%s\n' "$value" ;;
+    [A-Za-z]:[\\/]*)
+      # Windows spells it C:\Vault or C:/Vault; Git Bash's own spelling is /c/Vault, which the
+      # string matches against "$VAULT"/* in the hooks need. Elsewhere it is a relative name.
+      case "${OSTYPE-}" in
+        msys*|cygwin*) value="$(cygpath -u "$value" 2>/dev/null)" && [ -n "$value" ] && printf '%s\n' "$value" ;;
+        *) return 1 ;;
+      esac ;;
     *) return 1 ;;
   esac
 }
@@ -96,12 +126,9 @@ unmanaged_names() {
   local py script
   script="${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/..}}/hooks/vault_settings.py"
   [ -f "$script" ] || return 0
-  for py in python3 python; do
-    if command -v "$py" >/dev/null 2>&1; then
-      "$py" "$script" "$@" 2>/dev/null
-      return 0
-    fi
-  done
+  py="$(devwb_python)" || return 0
+  "$py" "$script" "$@" 2>/dev/null
+  return 0
 }
 
 load_unmanaged() {
@@ -249,12 +276,9 @@ apply_spool() {
   local py script
   script="${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/..}}/hooks/vault_spool.py"
   [ -f "$script" ] || return 0
-  for py in python3 python; do
-    if command -v "$py" >/dev/null 2>&1; then
-      "$py" "$script" apply "$1" "${2-}" --wait "${3:-10}" 2>/dev/null
-      return 0
-    fi
-  done
+  py="$(devwb_python)" || return 0
+  "$py" "$script" apply "$1" "${2-}" --wait "${3:-10}" 2>/dev/null
+  return 0
 }
 
 # wait_or_default <value> <default> — <value> when it is a plain non-negative number (digits, an
@@ -278,12 +302,10 @@ run_locked() {
   shift 3
   script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/vault_lock.py"
   if [ -f "$script" ]; then
-    for py in python3 python; do
-      if command -v "$py" >/dev/null 2>&1; then
-        "$py" "$script" run "$vault" --wait "$secs" --who "$who" -- "$@" 2>/dev/null
-        return $?
-      fi
-    done
+    if py="$(devwb_python)"; then
+      "$py" "$script" run "$vault" --wait "$secs" --who "$who" -- "$@" 2>/dev/null
+      return $?
+    fi
   fi
   return 74
 }

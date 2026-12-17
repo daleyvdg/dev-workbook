@@ -107,26 +107,53 @@ def dumps(o) -> str:
 
 # --- vault matching ---------------------------------------------------------------------
 
+WINDOWS = os.name == "nt"
+
+
+def expand_home(p: str) -> str:
+    """A leading ~ expanded as the hooks do: on Windows from HOME (dev_workbook_paths.home), which
+    Python's own expanduser ignores there."""
+    if WINDOWS and (p == "~" or p.startswith(("~/", "~\\"))):
+        return str(paths.home()) + p[1:]
+    return os.path.expanduser(p)
+
+
+def path_key(p: str) -> str:
+    """A path as compared: Windows paths ignore case and may be spelled with either separator."""
+    return os.path.normcase(p) if WINDOWS else p
+
+
 class Vault:
     def __init__(self, vault: str):
-        given = os.path.abspath(os.path.expanduser(vault))
-        self.forms = sorted({given.rstrip("/"), os.path.realpath(given).rstrip("/")})
-        home = os.path.expanduser("~")
+        given = os.path.abspath(expand_home(vault))
+        self.forms = sorted({given.rstrip("/\\" if WINDOWS else "/"),
+                             os.path.realpath(given).rstrip("/\\" if WINDOWS else "/")})
+        self.keys = {path_key(f) for f in self.forms}
+        home = str(paths.home()) if WINDOWS else os.path.expanduser("~")
         self.cmd_forms = set(self.forms)
         for f in self.forms:
-            if f.startswith(home + "/"):
+            if f.startswith(home + os.sep):
                 self.cmd_forms.add("~" + f[len(home):])
+        if WINDOWS:
+            # A command may spell C:\x as C:/x, or as Git Bash's /c/x, with ~/ for the home part.
+            for f in list(self.cmd_forms):
+                slashed = f.replace("\\", "/")
+                self.cmd_forms.add(slashed)
+                if re.match(r"[A-Za-z]:/", slashed):
+                    self.cmd_forms.add("/" + slashed[0].lower() + slashed[2:])
         # A shell command may escape spaces in the path with a backslash.
         self.cmd_forms |= {f.replace(" ", "\\ ") for f in self.cmd_forms if " " in f}
         alt = "|".join(re.escape(f) for f in sorted(self.cmd_forms, key=len, reverse=True))
         # The path must start a word (not be the tail of a longer path) and end at a separator.
+        end = r"/|\\|$" if WINDOWS else r"/|$"
         self.cmd_re = re.compile(
-            r"(?<![\w./~-])(?:%s)(?=/|$|[\s\"';|&)<>`])|\$DEVWB_VAULT(?![A-Za-z0-9_])|\$\{DEVWB_VAULT\b" % alt)
+            r"(?<![\w./~-])(?:%s)(?=%s|[\s\"';|&)<>`])|\$DEVWB_VAULT(?![A-Za-z0-9_])|\$\{DEVWB_VAULT\b" % (alt, end),
+            re.IGNORECASE if WINDOWS else 0)
 
     def has_path(self, p: str) -> bool:
-        if not isinstance(p, str) or not p:
+        if not isinstance(p, str) or not p or "\0" in p:   # Windows' realpath does not refuse a NUL
             return False
-        p = os.path.expanduser(p)
+        p = expand_home(p)
         if not os.path.isabs(p):
             return False
         try:
@@ -134,7 +161,7 @@ class Vault:
             cands = {p, os.path.realpath(p)}
         except (ValueError, OSError):  # e.g. a NUL byte in the path
             return False
-        return any(c == f or c.startswith(f + "/") for c in cands for f in self.forms)
+        return any(k == f or k.startswith(f + os.sep) for k in map(path_key, cands) for f in self.keys)
 
     def call_in_vault(self, name: str, inp: dict) -> bool:
         if name == "Bash":
@@ -243,7 +270,7 @@ def note_identity(s: dict, o: dict, seen: dict) -> None:
     cwd = o.get("cwd")
     if isinstance(cwd, str) and cwd and not s["cwd"]:
         s["cwd"] = cwd
-        s["repo"] = os.path.basename(cwd.rstrip("/"))
+        s["repo"] = os.path.basename(cwd.rstrip("/\\" if WINDOWS else "/"))
 
 
 def once(seen: dict, kind: str, ident) -> bool:

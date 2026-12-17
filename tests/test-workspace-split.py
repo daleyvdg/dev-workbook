@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "hooks"))
 
 import workspace_split as ws_split  # noqa: E402
+from _platform import SYMLINKS, WINDOWS, skip  # noqa: E402
 
 CLI = str(ROOT / "bin" / "dev-workbook")
 PY = os.environ.get("DEVWB_TEST_PYTHON", sys.executable)
@@ -168,17 +169,19 @@ def make_vault(root: Path) -> Path:
         "Notes/E2.md": "# E2\n\n[[E1]] [[Release 2.1]] [[diagram.pdf]] [[Profiles/Style]] [[Profiles/Style|again]]\n",
         "Notes/E4.md": "# E4\n\n![[Release 2.1]] ![[photo.png]]\n",
         "Notes/Zero​Width.md": "# Zero\n\n[[E1]] [[E2]]\n",
-        "Notes/Back\\slash.md": "# Back\n\n[[E1]] [[E2]]\n",
+        **({} if WINDOWS else {"Notes/Back\\slash.md": "# Back\n\n[[E1]] [[E2]]\n"}),
         "Notes/Release 2.1.md": "# Release\n\nno links out\n",
         "Notes/E3.md": "# E3\n\nonly a comment links here\n",
         "Notes/Sketch.excalidraw.md": "# Sketch\n\n[[E1]]\n",
-        "Notes/Bad\x01.md": "# Bad\n\n[[E1]] [[E2]]\n",
+        **({} if WINDOWS else {"Notes/Bad\x01.md": "# Bad\n\n[[E1]] [[E2]]\n"}),
         "log/2026-01-02.md": "# Log\n\n[[E3]] [[E1]]\n",
         f"{journal}/2026-01-03.md": "# Log\n\n[[E3]] [[E2]]\n",
         "Progress Log.md": "# Old\n\n[[E3]] [[E1]]\n",
         "Brief.md": "# Brief\n\n[[E3]] [[E2]]\n",
     }, {"folders": {"log": "Journé"}, "root_notes": ["Brief.md"]})
-    (v / "Projects" / "Edge" / "Mirror").symlink_to(v / "Projects" / "Edge" / "Notes")
+    # Without symlinks there is no Mirror; the Edge counts are the same either way, as its copies are no nodes.
+    if SYMLINKS:
+        (v / "Projects" / "Edge" / "Mirror").symlink_to(v / "Projects" / "Edge" / "Notes")
     # Lopsided: two halves of four joined by one link. L (sorting first) is a triangle with a tail,
     # cohesion 5 / 6; M is a clique, cohesion 6 / 7: both pass, and the split is reported as M.
     make_workspace(v, "Lopsided")
@@ -288,7 +291,8 @@ try:
     ed = split(v, "Edge")
     check(ed["notes"] == 6 and ed["links"] == 5, "logs in a lower-case or renamed NFD folder, legacy and configured "
           "root notes, paths the tools cannot take and a symlinked folder's copies are not nodes", str(ed))
-    check(ed["skipped"] == 3, "paths with a control character, a zero-width character or a backslash are counted "
+    # Windows cannot hold the control-character or backslash name, so only the zero-width one is there.
+    check(ed["skipped"] == (1 if WINDOWS else 3), "paths with a control character, a zero-width character or a backslash are counted "
           "as skipped", str(ed["skipped"]))
     check(ed["dropped"] == {"excluded": 0, "other_workspace": 1, "ambiguous": 0, "broken": 0},
           "a symlinked folder makes no link ambiguous, an attachment is not counted, an unmanaged note is "
@@ -339,7 +343,8 @@ try:
     section("Refusals")
     outside = tmp / "outside"
     write(outside / ".vault-config.json", json.dumps({"project": "o"}))
-    (v / "Projects" / "Linked").symlink_to(outside)
+    if SYMLINKS:
+        (v / "Projects" / "Linked").symlink_to(outside)
     (v / "Elsewhere").mkdir()
     write(v / "Elsewhere" / ".vault-config.json", json.dumps({"project": "e"}))
     (v / "Projects" / "Empty").mkdir()
@@ -354,6 +359,9 @@ try:
         "a nested workspace": "Projects/Mixed/Sub",
     }
     for label, arg in cases.items():
+        if label == "a symlink" and not SYMLINKS:
+            skip(f"refuses {label}")
+            continue
         r = cli("split", "--workspace", arg, vault=v)
         lines = r.stderr.strip().splitlines()
         check(r.returncode == 1 and r.stdout == "" and len(lines) == 1 and lines[0].startswith("dev-workbook split:"),

@@ -44,7 +44,7 @@ def tools() -> list[dict]:
     code = ("import json, importlib.util as u; s=u.spec_from_file_location('server', %r); m=u.module_from_spec(s);"
             "s.loader.exec_module(m); print(json.dumps([{'name': t['name'], 'description': t['description']}"
             " for t in m.tool_list()]))" % str(ROOT / ENTRY))
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
     return json.loads(r.stdout)
 
 
@@ -64,12 +64,32 @@ def manifest(version: str, description: str) -> dict:
         "server": {
             "type": "python",
             "entry_point": ENTRY,
-            "mcp_config": {"command": "python3", "args": ["${__dirname}/" + ENTRY], "env": {}},
+            "mcp_config": {
+                "command": "python3", "args": ["${__dirname}/" + ENTRY], "env": {},
+                # Windows: python3 is often the Microsoft Store alias, which runs nothing, and the
+                # ANSI code page cannot read every note; python.org's installer puts python on PATH.
+                "platform_overrides": {"win32": {"command": "python", "env": {"PYTHONUTF8": "1"}}},
+            },
         },
         "tools": tools(),
         "tools_generated": False,
-        "compatibility": {"platforms": ["darwin", "linux"], "runtimes": {"python": ">=3.9"}},
+        "compatibility": {"platforms": ["darwin", "linux", "win32"], "runtimes": {"python": ">=3.9"}},
     }
+
+
+def git_modes() -> dict[str, int]:
+    """The mode git records for each tracked file. Windows has no execute bit to stat, so a bundle
+    built there takes it from the index; untracked files, or no git, fall back to the file's own."""
+    try:
+        r = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-s", "-z"], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    out = {}
+    for entry in r.stdout.decode("utf-8", "replace").split("\0") if r.returncode == 0 else []:
+        meta, _, path = entry.partition("\t")
+        if path and meta[:6].isdigit():
+            out[path] = 0o755 if meta.startswith("100755") else 0o644
+    return out
 
 
 def build(out_dir: Path) -> Path:
@@ -77,8 +97,9 @@ def build(out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     bundle = out_dir / f"dev-workbook-{plugin['version']}.mcpb"
     entries = [("manifest.json", (json.dumps(manifest(plugin["version"], plugin["description"]), indent=2) + "\n").encode(), 0o644)]
+    tracked = git_modes()
     for f in files():
-        mode = 0o755 if f.stat().st_mode & 0o111 else 0o644
+        mode = tracked.get(f.relative_to(ROOT).as_posix()) or (0o755 if f.stat().st_mode & 0o111 else 0o644)
         entries.append((f.relative_to(ROOT).as_posix(), f.read_bytes(), mode))
     tmp = bundle.with_suffix(".mcpb.tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:

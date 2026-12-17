@@ -40,6 +40,32 @@ function cli() {
   return existsSync(own) ? own : "dev-workbook";
 }
 
+// Windows runs neither a shebang script nor a polyglot launcher directly: run the CLI with Git
+// Bash, found on PATH (never WSL's bash.exe in System32) or beside git.exe (Git/cmd -> Git/bin).
+function windowsBash() {
+  const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    const candidate = path.join(dir, "bash.exe");
+    if (!/[\\/]system32([\\/]|$)/i.test(dir) && existsSync(candidate)) return candidate;
+  }
+  for (const dir of dirs) {
+    if (existsSync(path.join(dir, "git.exe"))) {
+      const candidate = path.join(dir, "..", "bin", "bash.exe");
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return "bash";
+}
+
+// [file, args] for execFile.
+function command(args) {
+  const target = cli();
+  if (process.platform !== "win32") return [target, args];
+  return target === "dev-workbook"
+    ? [windowsBash(), ["-c", 'exec dev-workbook "$@"', "dev-workbook", ...args]]
+    : [windowsBash(), [target, ...args]];
+}
+
 const warned = new Set();
 function warn(key, message) {
   if (warned.has(key)) return;
@@ -51,9 +77,12 @@ function warn(key, message) {
 function run(args, cwd) {
   return new Promise((resolve) => {
     try {
-      execFile(cli(), args, { cwd, timeout: RUN_TIMEOUT_MS, maxBuffer: 1 << 20 }, (error, stdout) => {
+      const [file, argv] = command(args);
+      execFile(file, argv, { cwd, timeout: RUN_TIMEOUT_MS, maxBuffer: 1 << 20 }, (error, stdout) => {
         if (error) {
-          const why = error.code === "ENOENT" ? "not found on PATH" : error.killed ? "timed out" : `exited ${error.code}`;
+          // 127: under Windows' bash -c, the shell's own "command not found".
+          const missing = error.code === "ENOENT" || (process.platform === "win32" && error.code === 127);
+          const why = missing ? "not found on PATH" : error.killed ? "timed out" : `exited ${error.code}`;
           warn(`${args[0]}:${why}`, `dev-workbook ${args[0]} ${why}; continuing without it`);
           resolve("");
         } else resolve(String(stdout));

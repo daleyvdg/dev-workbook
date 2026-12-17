@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "hooks"))
 
 import workspace_scan as ws_scan  # noqa: E402
+from _platform import SYMLINKS, WINDOWS, skip  # noqa: E402
 
 CLI = str(ROOT / "bin" / "dev-workbook")
 PY = os.environ.get("DEVWB_TEST_PYTHON", sys.executable)
@@ -175,7 +176,8 @@ try:
     section("Refusals")
     outside = tmp / "outside"
     write(outside / ".vault-config.json", config("o"))
-    (v / "Projects" / "Linked").symlink_to(outside)
+    if SYMLINKS:
+        (v / "Projects" / "Linked").symlink_to(outside)
     (v / "Elsewhere").mkdir()
     write(v / "Elsewhere" / ".vault-config.json", config("e"))
     (v / "Projects" / "Empty").mkdir()
@@ -188,6 +190,9 @@ try:
         "an absolute path": str(outside),
     }
     for label, arg in cases.items():
+        if label == "a symlinked workspace" and not SYMLINKS:
+            skip(f"refuses {label}")
+            continue
         r = cli("scan", "--workspace", arg, vault=v)
         check(r.returncode == 1 and r.stdout == "" and len(r.stderr.strip().splitlines()) == 1,
               f"refuses {label}", f"{r.returncode} {r.stdout!r} {r.stderr!r}")
@@ -202,14 +207,18 @@ try:
     finally:
         ws_scan.vault_settings.unmanaged = real_unmanaged
     check("unmanaged" in refused, "refuses a workspace under an unmanaged folder", refused)
-    v2 = make_vault(tmp / "b")
-    moved = tmp / "b" / "realprojects"
-    (v2 / "Projects").rename(moved)
-    (v2 / "Projects").symlink_to(moved)
-    for args in ((), ("--workspace", "Projects/Kitchen")):
-        r = cli("scan", *args, vault=v2)
-        check(r.returncode == 1 and "symlink" in r.stderr, f"refuses a symlinked Projects/ ({' '.join(args) or 'all'})",
-              r.stderr)
+    if SYMLINKS:
+        v2 = make_vault(tmp / "b")
+        moved = tmp / "b" / "realprojects"
+        (v2 / "Projects").rename(moved)
+        (v2 / "Projects").symlink_to(moved)
+        for args in ((), ("--workspace", "Projects/Kitchen")):
+            r = cli("scan", *args, vault=v2)
+            check(r.returncode == 1 and "symlink" in r.stderr, f"refuses a symlinked Projects/ ({' '.join(args) or 'all'})",
+                  r.stderr)
+    else:
+        for args in ((), ("--workspace", "Projects/Kitchen")):
+            skip(f"refuses a symlinked Projects/ ({' '.join(args) or 'all'})")
 
     # -----------------------------------------------------------------------------------------
     section("Guards")
@@ -228,7 +237,12 @@ try:
 
     def slow(vault, ws, names, all_ws):
         if ws.name == "Kitchen":
-            time.sleep(10)
+            if WINDOWS:     # the native timer interrupts running Python, not a blocking sleep: spin
+                end = time.monotonic() + 10
+                while time.monotonic() < end:
+                    pass
+            else:
+                time.sleep(10)
         return real_lint(vault, ws, names, all_ws)
 
     ws_scan.lint_workspace, ws_scan.BUDGET = slow, 0.5
@@ -277,12 +291,16 @@ try:
 
     # Output is data: control characters never reach the result, and the path says it was changed.
     v6 = make_vault(tmp / "g")
-    write(v6 / "Projects" / "Talks" / "Notes" / "Bad\x07\nName.md", "# B\n\nx\n")
-    r = cli("scan", "--workspace", "Projects/Talks", vault=v6)
-    res = json.loads(r.stdout)
-    hit = [f for f in res["workspaces"][0]["findings"] if "Name.md" in f["path"]]
-    check(bool(hit) and all(c.isprintable() for f in hit for c in f["path"] + f["detail"]) and hit[0].get("path_changed") is True,
-          "a note named with control characters comes out on one line, marked as changed", str(hit))
+    if not WINDOWS:     # Windows forbids control characters in file names
+        write(v6 / "Projects" / "Talks" / "Notes" / "Bad\x07\nName.md", "# B\n\nx\n")
+        r = cli("scan", "--workspace", "Projects/Talks", vault=v6)
+        res = json.loads(r.stdout)
+        hit = [f for f in res["workspaces"][0]["findings"] if "Name.md" in f["path"]]
+        check(bool(hit) and all(c.isprintable() for f in hit for c in f["path"] + f["detail"]) and hit[0].get("path_changed") is True,
+              "a note named with control characters comes out on one line, marked as changed", str(hit))
+    else:
+        skip("a note named with control characters comes out on one line, marked as changed",
+             "Windows forbids control characters in file names")
     check(all("path_changed" not in f for g in scan(v6)["workspaces"] for f in g["findings"] if "Name.md" not in f["path"]),
           "other paths are not marked")
 
@@ -321,10 +339,13 @@ try:
 
     v9 = make_vault(tmp / "j")
     check(index_codes(scan(v9)) == [], "a consistent index has no index findings", str(index_codes(scan(v9))))
+    # Without symlinks the Linked row is left out: it would only be one more "no folder" row.
+    rows = ("Gone", "Linked", "NoConf", "NoOverview") if SYMLINKS else ("Gone", "NoConf", "NoOverview")
     write(v9 / "Projects" / "WorkspaceIndex.md", INDEX + "".join(
-        f"| [[Projects/{n}/Overview]] | about |\n" for n in ("Gone", "Linked", "NoConf", "NoOverview")))
+        f"| [[Projects/{n}/Overview]] | about |\n" for n in rows))
     (tmp / "j" / "elsewhere").mkdir()
-    (v9 / "Projects" / "Linked").symlink_to(tmp / "j" / "elsewhere")
+    if SYMLINKS:
+        (v9 / "Projects" / "Linked").symlink_to(tmp / "j" / "elsewhere")
     (v9 / "Projects" / "NoConf").mkdir()
     write(v9 / "Projects" / "NoConf" / "Overview.md", "# x\n")
     make_workspace(v9, "NoOverview")
@@ -332,8 +353,13 @@ try:
     res = scan(v9)
     missing = {g["workspace"]: f["detail"] for g in res["workspaces"]
                for f in g["findings"] if f["code"] == "topic-row-missing-folder"}
-    check(set(missing) == {"Projects/Gone", "Projects/Linked", "Projects/NoConf", "Projects/NoOverview"},
-          "topic-row-missing-folder: no folder, a symlinked folder, no config, no Overview", str(missing))
+    if SYMLINKS:
+        check(set(missing) == {"Projects/Gone", "Projects/Linked", "Projects/NoConf", "Projects/NoOverview"},
+              "topic-row-missing-folder: no folder, a symlinked folder, no config, no Overview", str(missing))
+    else:
+        check(set(missing) == {"Projects/Gone", "Projects/NoConf", "Projects/NoOverview"},
+              "topic-row-missing-folder: no folder, no config, no Overview", str(missing))
+        skip("topic-row-missing-folder: a symlinked folder")
     check(all("line " in d for d in missing.values()), "and each quotes the row's line number")
 
     v10 = make_vault(tmp / "k")
@@ -392,15 +418,21 @@ try:
     v15 = make_vault(tmp / "p", settled=False)
     write(v15 / "Projects" / "Talks" / "Notes" / "Odd.md", "---\ntype: note\nnested:\n  a: 1\n---\n\n# Odd\n")
     write(v15 / "Projects" / "Talks" / "ThreadsIndex.md", "mine\n")
-    (v15 / "Projects" / "Talks" / "TicketsIndex.md").symlink_to(tmp / "p" / "nowhere")
+    if SYMLINKS:
+        (v15 / "Projects" / "Talks" / "TicketsIndex.md").symlink_to(tmp / "p" / "nowhere")
     snap = {p: p.read_bytes() for p in v15.rglob("*") if p.is_file()}
     res = scan(v15)
     talks = fresh_codes(res, "Projects/Talks")
     check(("Projects/Talks/Notes/Fine.md", "stale-meta") in talks and ("Projects/Talks/TopicIndex.md", "stale-index") in talks,
           "stale-meta and stale-index", str(talks))
-    check(("Projects/Talks/ThreadsIndex.md", "index-blocked") in talks
-          and ("Projects/Talks/TicketsIndex.md", "index-blocked") in talks,
-          "index-blocked for a hand-written index and a symlinked one", str(talks))
+    if SYMLINKS:
+        check(("Projects/Talks/ThreadsIndex.md", "index-blocked") in talks
+              and ("Projects/Talks/TicketsIndex.md", "index-blocked") in talks,
+              "index-blocked for a hand-written index and a symlinked one", str(talks))
+    else:
+        check(("Projects/Talks/ThreadsIndex.md", "index-blocked") in talks,
+              "index-blocked for a hand-written index", str(talks))
+        skip("index-blocked for a symlinked index")
     check(("Projects/Talks/Notes/Odd.md", "unmaintainable-meta") in talks, "unmaintainable-meta", str(talks))
     check({p: p.read_bytes() for p in v15.rglob("*") if p.is_file()} == snap, "files are unchanged after the scan")
     if hasattr(os, "geteuid") and os.geteuid() != 0:
@@ -432,26 +464,33 @@ try:
     import vault_maintain as vm
 
     # A symlink spelled in another Unicode form than the argument is still caught by its own name.
-    v19 = make_vault(tmp / "t")
-    nfd = unicodedata.normalize("NFD", "Café")
-    (v19 / "Projects" / nfd).symlink_to(v19 / "Projects" / "Talks")
-    r = cli("scan", "--workspace", "Projects/" + unicodedata.normalize("NFC", "Café"), vault=v19)
-    check(r.returncode == 1 and "symlink" in r.stderr, "a symlink spelled differently from the argument is refused",
-          r.stderr + r.stdout[:200])
+    if SYMLINKS:
+        v19 = make_vault(tmp / "t")
+        nfd = unicodedata.normalize("NFD", "Café")
+        (v19 / "Projects" / nfd).symlink_to(v19 / "Projects" / "Talks")
+        r = cli("scan", "--workspace", "Projects/" + unicodedata.normalize("NFC", "Café"), vault=v19)
+        check(r.returncode == 1 and "symlink" in r.stderr, "a symlink spelled differently from the argument is refused",
+              r.stderr + r.stdout[:200])
+    else:
+        skip("a symlink spelled differently from the argument is refused")
 
     # A symlinked .vault-config.json is not a workspace's config: it could point anywhere.
-    v20 = make_vault(tmp / "u", INDEX + "| [[Projects/Evil/Overview]] | evil |\n")
-    evil = v20 / "Projects" / "Evil"
-    write(evil / "Overview.md", "# Evil\n")
-    write(tmp / "u" / "outside.json", config("evil"))
-    (evil / ".vault-config.json").symlink_to(tmp / "u" / "outside.json")
-    r = cli("scan", "--workspace", "Projects/Evil", vault=v20)
-    check(r.returncode == 1 and "symlink" in r.stderr, "--workspace refuses a workspace whose config is a symlink", r.stderr)
-    res = scan(v20)
-    missing = [f["detail"] for g in res["workspaces"] for f in g["findings"] if f["code"] == "topic-row-missing-folder"]
-    check(any("Projects/Evil" in d and ".vault-config.json is a symlink" in d for d in missing)
-          and "Projects/Evil" not in [g["workspace"] for g in res["workspaces"] if any(f["code"] == "bad-name" for f in g["findings"])],
-          "a topic row whose folder's config is a symlink is reported, and the folder is not scanned", str(missing))
+    if SYMLINKS:
+        v20 = make_vault(tmp / "u", INDEX + "| [[Projects/Evil/Overview]] | evil |\n")
+        evil = v20 / "Projects" / "Evil"
+        write(evil / "Overview.md", "# Evil\n")
+        write(tmp / "u" / "outside.json", config("evil"))
+        (evil / ".vault-config.json").symlink_to(tmp / "u" / "outside.json")
+        r = cli("scan", "--workspace", "Projects/Evil", vault=v20)
+        check(r.returncode == 1 and "symlink" in r.stderr, "--workspace refuses a workspace whose config is a symlink", r.stderr)
+        res = scan(v20)
+        missing = [f["detail"] for g in res["workspaces"] for f in g["findings"] if f["code"] == "topic-row-missing-folder"]
+        check(any("Projects/Evil" in d and ".vault-config.json is a symlink" in d for d in missing)
+              and "Projects/Evil" not in [g["workspace"] for g in res["workspaces"] if any(f["code"] == "bad-name" for f in g["findings"])],
+              "a topic row whose folder's config is a symlink is reported, and the folder is not scanned", str(missing))
+    else:
+        skip("--workspace refuses a workspace whose config is a symlink")
+        skip("a topic row whose folder's config is a symlink is reported, and the folder is not scanned")
 
     # A folder the scan may not read gives findings, not a traceback.
     if hasattr(os, "geteuid") and os.geteuid() != 0:
@@ -577,11 +616,14 @@ try:
           "--workspace still reports a missing index", str(res["workspaces"]))
 
     # A folder name with a newline comes out on one line in every field.
-    v27 = make_vault(tmp / "ab")
-    make_workspace(v27, "Odd\nName")
-    res = scan(v27, "--workspace", "Projects/Odd\nName")
-    check("\n" not in res["scope"] and all("\n" not in g["workspace"] for g in res["workspaces"]),
-          "workspace names and scope are one line", json.dumps([res["scope"]] + [g["workspace"] for g in res["workspaces"]]))
+    if not WINDOWS:     # Windows forbids control characters in file names
+        v27 = make_vault(tmp / "ab")
+        make_workspace(v27, "Odd\nName")
+        res = scan(v27, "--workspace", "Projects/Odd\nName")
+        check("\n" not in res["scope"] and all("\n" not in g["workspace"] for g in res["workspaces"]),
+              "workspace names and scope are one line", json.dumps([res["scope"]] + [g["workspace"] for g in res["workspaces"]]))
+    else:
+        skip("workspace names and scope are one line", "Windows forbids control characters in file names")
 
     # Findings made before a workspace's scan stops are kept.
     real_fresh = ws_scan.freshness

@@ -387,9 +387,14 @@ def time_limit(seconds: float, exc: type[BaseException] = Overrun) -> Iterator[N
     """Raise `exc` inside the block once `seconds` pass. Python checks for signals inside a regex
     match, so this stops a runaway pattern too. Limits nest: an inner one never outlasts the
     outer, which raises its own exception when it is the one that ran out, and resumes on exit.
-    A no-op where there is no interval timer (Windows) or off the main thread."""
-    if not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread():
+    Where there is no interval timer (Windows) a native timer interrupts the main thread instead. A
+    no-op off the main thread."""
+    if threading.current_thread() is not threading.main_thread():
         yield
+        return
+    if not hasattr(signal, "setitimer"):
+        with _thread_time_limit(seconds, exc):
+            yield
         return
     start = time.monotonic()
     outer = signal.getitimer(signal.ITIMER_REAL)[0]
@@ -407,6 +412,67 @@ def time_limit(seconds: float, exc: type[BaseException] = Overrun) -> Iterator[N
         signal.signal(signal.SIGALRM, previous)
         if outer:
             signal.setitimer(signal.ITIMER_REAL, max(outer - (time.monotonic() - start), 0.001))
+
+
+_DEADLINES: list[float] = []      # the Windows limits in force, outermost first (monotonic times)
+
+
+class _NativeTimer:
+    """Windows: call PyErr_SetInterruptEx(SIGINT) from a timer-queue thread after `ms`. It is
+    documented safe without the GIL, which a regex match holds throughout: a Python timer thread
+    would never get to run. The callback's first argument (the timer's parameter) is the signal
+    number. Raises OSError where the timer cannot be made; `cancel` waits out a running callback."""
+
+    def __init__(self, ms: int):
+        import ctypes
+        from ctypes import wintypes
+        self._k = k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateTimerQueueTimer.argtypes = (ctypes.POINTER(wintypes.HANDLE), wintypes.HANDLE, ctypes.c_void_p,
+                                            ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.ULONG)
+        k.DeleteTimerQueueTimer.argtypes = (wintypes.HANDLE, wintypes.HANDLE, wintypes.HANDLE)
+        callback = ctypes.cast(ctypes.pythonapi.PyErr_SetInterruptEx, ctypes.c_void_p)
+        self._handle = wintypes.HANDLE()
+        # WT_EXECUTEINTIMERTHREAD | WT_EXECUTEONLYONCE
+        if not k.CreateTimerQueueTimer(ctypes.byref(self._handle), None, callback,
+                                       ctypes.c_void_p(int(signal.SIGINT)), max(ms, 1), 0, 0x20 | 0x08):
+            raise OSError(ctypes.get_last_error(), "CreateTimerQueueTimer failed")
+
+    def cancel(self) -> None:
+        """Stop the timer; INVALID_HANDLE_VALUE makes it wait for a callback already running."""
+        import ctypes
+        if self._handle:
+            self._k.DeleteTimerQueueTimer(None, self._handle, ctypes.c_void_p(-1))
+            self._handle = None
+
+
+@contextmanager
+def _thread_time_limit(seconds: float, exc: type[BaseException]) -> Iterator[None]:
+    """time_limit without SIGALRM (Windows): a native timer trips SIGINT in the main thread, which
+    a regex match checks for as it does SIGALRM. SIGINT's handler is swapped for the block, so it
+    raises `exc`, or Overrun once an outer limit has passed. Where no native timer can be made, the
+    block runs without a limit, as it did before."""
+    outer = min(_DEADLINES) if _DEADLINES else None
+    deadline = time.monotonic() + seconds
+    fire_at = deadline if outer is None else min(deadline, outer)
+
+    def ring(*_: object) -> None:
+        if outer is not None and time.monotonic() >= outer:
+            raise Overrun
+        raise exc
+
+    previous = signal.signal(signal.SIGINT, ring)
+    _DEADLINES.append(deadline)
+    try:
+        timer: _NativeTimer | None = _NativeTimer(int(max(fire_at - time.monotonic(), 0.0) * 1000))
+    except (OSError, AttributeError, ValueError):
+        timer = None
+    try:
+        yield
+    finally:
+        if timer is not None:
+            timer.cancel()
+        _DEADLINES.pop()
+        signal.signal(signal.SIGINT, previous)
 
 
 # ---------------------------------------------------------------- safe writes
@@ -1799,4 +1865,5 @@ def maintain_all(vault: Path) -> list[str]:
 
 
 if __name__ == "__main__":
+    dev_workbook_paths.lf_stdio()
     sys.exit(main())

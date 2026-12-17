@@ -21,6 +21,7 @@ characters removed.
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import signal
 import sys
@@ -146,7 +147,7 @@ def topic_rows(vault: Path) -> list[wc.IndexRow]:
 def check_workspace(vault: Path, arg: str) -> Path:
     """The workspace folder `arg` names, or a Refusal."""
     p = Path(arg)
-    if not arg or p.is_absolute() or any(part in ("", ".", "..") or part.startswith(".") for part in p.parts):
+    if not arg or p.anchor or any(part in ("", ".", "..") or part.startswith(".") or (os.name == "nt" and ":" in part) for part in p.parts):
         raise Refusal(f"not a path inside the vault: {arg!r}")
     if len(p.parts) < 2 or nfc(p.parts[0]) != "Projects":
         raise Refusal(f"{arg!r} is outside Projects/: only a workspace under Projects/ can be scanned")
@@ -300,7 +301,9 @@ def freshness(vault: Path, ws: Path, names: vm.VaultNames, all_ws: list[Path]) -
 # --- the scan ----------------------------------------------------------------------------------
 
 def timer_available() -> bool:
-    return hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    """vault_maintain.time_limit works on the main thread: SIGALRM where there is one, a native
+    timer on Windows."""
+    return (hasattr(signal, "setitimer") or os.name == "nt") and threading.current_thread() is threading.main_thread()
 
 
 def slice_for(remaining: float, left: int) -> float:

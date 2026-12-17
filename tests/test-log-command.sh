@@ -10,11 +10,16 @@ HOOK="$HOOKS/log-command.sh"
 
 # prompt_json <prompt> — a UserPromptSubmit payload carrying the prompt.
 # jq when present, else python3, so the python-only cases below do not depend on jq.
+# Git Bash rewrites an argument that looks like a path (/log-work) for a Windows program such as
+# jq.exe or python.exe; the hook's real input comes on stdin, which it never touches, so neither
+# may the test's. The variables are inert elsewhere.
 prompt_json() {
   if command -v jq >/dev/null 2>&1; then
-    jq -cn --arg p "$1" '{hook_event_name: "UserPromptSubmit", prompt: $p}'
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \
+      jq -cn --arg p "$1" '{hook_event_name: "UserPromptSubmit", prompt: $p}'
   else
-    python3 -c 'import json,sys; print(json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": sys.argv[1]}))' "$1"
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \
+      python3 -c 'import json,sys; print(json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": sys.argv[1]}))' "$1"
   fi
 }
 
@@ -164,7 +169,7 @@ only_path() { # dir, tool...
   local dir="$1" t p; shift
   mkdir -p "$dir"
   for t in "$@"; do
-    p="$(command -v "$t" 2>/dev/null)" && ln -sf "$p" "$dir/$t"
+    p="$(command -v "$t" 2>/dev/null)" && tool_link "$p" "$dir/$t"
   done
 }
 

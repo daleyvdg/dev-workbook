@@ -21,6 +21,7 @@ HOOKS = Path(__file__).resolve().parent.parent / "hooks"
 sys.path.insert(0, str(HOOKS))
 
 import vault_spool as vs  # noqa: E402
+from _platform import SYMLINKS, skip  # noqa: E402
 
 PASS = 0
 FAIL: list[str] = []
@@ -95,12 +96,17 @@ section("Symlinks and session ids cannot redirect the spool")
 v = vault("links")
 (v / ".git").mkdir(exist_ok=True)
 (v / ".git" / "config").write_text("[core]\n")
-(v / "Projects" / "Alpha" / "Cfg.md").symlink_to(v / ".git" / "config")
-path, msg = vs.stage(v, "Projects/Alpha/Cfg.md", "s-inlink")
-check(path is None, "a symlink to a file inside the vault but outside the owned folders is refused", msg)
-check(vs.apply_note(v, "Projects/Alpha/Cfg.md", v / "Home.md", v / "nope") == "refused",
-      "and applying through one is refused")
-check((v / ".git" / "config").read_text() == "[core]\n", "the link's target is untouched")
+if SYMLINKS:
+    (v / "Projects" / "Alpha" / "Cfg.md").symlink_to(v / ".git" / "config")
+    path, msg = vs.stage(v, "Projects/Alpha/Cfg.md", "s-inlink")
+    check(path is None, "a symlink to a file inside the vault but outside the owned folders is refused", msg)
+    check(vs.apply_note(v, "Projects/Alpha/Cfg.md", v / "Home.md", v / "nope") == "refused",
+          "and applying through one is refused")
+    check((v / ".git" / "config").read_text() == "[core]\n", "the link's target is untouched")
+else:
+    skip("a symlink to a file inside the vault but outside the owned folders is refused")
+    skip("and applying through one is refused")
+    skip("the link's target is untouched")
 
 for bad_sid in ("..", ".", ".hidden"):
     os.environ["CLAUDE_CODE_SESSION_ID"] = bad_sid
@@ -135,9 +141,12 @@ for rel in ("Notes/Stray.md", "/etc/passwd", "../Out.md", "Projects/../Home.md",
     check(vs.check_path(rel) is None, f"refused: {rel}")
 
 (TMP / "outside").mkdir()
-(v / "Projects" / "Link").symlink_to(TMP / "outside")
-path, msg = vs.stage(v, "Projects/Link/Escape.md", "s-link")
-check(path is None and "outside" in msg, "a symlink out of the vault is refused", msg)
+if SYMLINKS:
+    (v / "Projects" / "Link").symlink_to(TMP / "outside")
+    path, msg = vs.stage(v, "Projects/Link/Escape.md", "s-link")
+    check(path is None and "outside" in msg, "a symlink out of the vault is refused", msg)
+else:
+    skip("a symlink out of the vault is refused")
 
 os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
 path, msg = vs.stage(v, "Projects/Alpha/Notes/A.md")

@@ -446,13 +446,10 @@ assert_eq "$(gitq "$v" rev-parse origin/main)" "$(gitq "$v" rev-parse HEAD)" 'a 
 
 # Without Python on PATH the commit still happens, unlocked.
 nopy="$TEST_TMP/nopy-bin"
-mkdir -p "$nopy"
-for c in bash sh env git cat date sed tr head mkdir rm mktemp sleep kill find grep dirname pkill wc printf uname basename awk cut sort; do
-  p="$(command -v "$c" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "$nopy/$c"
-done
+tools_only "$nopy" bash sh env git cat date sed tr head mkdir rm mktemp sleep kill find grep dirname pkill wc printf uname basename awk cut sort
 v="$(build_vault nopython)"
 printf '# new\n' > "$v/Projects/nopy.md"
-HOOK_OUT="$(env -i PATH="$nopy" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$nopy/bash" "$HOOKS/vault-push.sh" 2>&1)"
+HOOK_OUT="$(env -i ${OS_ENV[@]+"${OS_ENV[@]}"} PATH="$TOOLS_PATH" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$TOOLS_BASH" "$HOOKS/vault-push.sh" 2>&1)"
 assert_contains "$(tracked "$v")" 'Projects/nopy.md' 'with Python off PATH the commit still happens'
 assert_eq "$(gitq "$v" rev-parse origin/main)" "$(gitq "$v" rev-parse HEAD)" 'and the push'
 
@@ -511,15 +508,14 @@ assert_eq 0 "$(git -C "$v" rev-list --count '@{upstream}..HEAD')" 'and pushes'
 
 # --- a failed wrapper is not a silent no-commit ----------------------------------------------
 shim="$TEST_TMP/shim-bin"
-mkdir -p "$shim"
-for c in bash sh env git cat date sed tr head mkdir rm mktemp sleep kill find grep dirname wc printf uname basename awk cut sort; do
-  p="$(command -v "$c" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "$shim/$c"
-done
+tools_only "$shim" bash sh env git cat date sed tr head mkdir rm mktemp sleep kill find grep dirname wc printf uname basename awk cut sort
 shim_run() { # <name> <python3 shim body>
   v="$(build_vault "$1")"
   printf '# new\n' > "$v/Projects/shim.md"
-  printf '#!/bin/sh\n%s\n' "$2" > "$shim/python3"; chmod +x "$shim/python3"
-  HOOK_OUT="$(env -i PATH="$shim" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$shim/bash" "$HOOKS/vault-push.sh" 2>&1)"
+  # The shim passes the hooks' "is this Python 3?" probe, so the status under test is the lock
+  # wrapper's own, not a python3 the hooks pass over.
+  printf '#!/bin/sh\ncase "$*" in *version_info*) exit 0 ;; esac\n%s\n' "$2" > "$shim/python3"; chmod +x "$shim/python3"
+  HOOK_OUT="$(env -i ${OS_ENV[@]+"${OS_ENV[@]}"} PATH="$TOOLS_PATH" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$TOOLS_BASH" "$HOOKS/vault-push.sh" 2>&1)"
 }
 for spec in 'import-crash|exit 1' 'status-74|exit 74' 'status-126|exit 126' 'status-127|exit 127'; do
   shim_run "wrapper-${spec%%|*}" "${spec#*|}"
@@ -531,13 +527,13 @@ done
 v="$(build_vault wrapper-import)"
 printf '# new\n' > "$v/Projects/shim.md"
 printf '#!/bin/sh\nexec /usr/bin/false\n' > "$shim/python3"
-HOOK_OUT="$(env -i PATH="$shim" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$shim/bash" "$HOOKS/vault-push.sh" 2>&1)"
+HOOK_OUT="$(env -i ${OS_ENV[@]+"${OS_ENV[@]}"} PATH="$TOOLS_PATH" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$TOOLS_BASH" "$HOOKS/vault-push.sh" 2>&1)"
 assert_contains "$(tracked "$v")" 'Projects/shim.md' 'python failing at start: the commit still happens'
 # no Python at all: the commit runs unlocked, and one line says so
 v="$(build_vault wrapper-no-python)"
 printf '# new\n' > "$v/Projects/shim.md"
 rm -f "$shim/python3" "$shim/python"
-HOOK_OUT="$(env -i PATH="$shim" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$shim/bash" "$HOOKS/vault-push.sh" 2>&1)"
+HOOK_OUT="$(env -i ${OS_ENV[@]+"${OS_ENV[@]}"} PATH="$TOOLS_PATH" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$TOOLS_BASH" "$HOOKS/vault-push.sh" 2>&1)"
 assert_contains "$(tracked "$v")" 'Projects/shim.md' 'no python: the commit still happens'
 assert_eq 1 "$(printf '%s\n' "$HOOK_OUT" | grep -c 'lock was unavailable')" 'no python: one line says the lock was unavailable'
 # a commit step killed by a signal is not rerun without the lock
@@ -564,10 +560,10 @@ v="$(build_vault msg-other)"
 gitq "$v" config core.hooksPath "$TEST_TMP/msg-hooks"
 # another commit lands while the commit phase waits for the lock; this run commits nothing
 hold_vault_lock "$v"
-( printf 'other\n' >> "$v/Projects/Note.md"; gitq "$v" commit -qam 'vault: session updates 2026-01-01'; printf '\n' >&7 ) &
+( printf 'other\n' >> "$v/Projects/Note.md"; gitq "$v" commit -qam 'vault: session updates 2026-01-01'; : > "$TEST_TMP/hold.release.$$" ) &
 DEVWB_COMMIT_LOCK_WAIT=5 run_hook vault-push.sh "$v"
 wait
-exec 7>&-
+release_vault_lock
 assert_not_contains "$HOOK_OUT" 'committed locally but the push failed' 'a commit that landed while waiting is not reported as this run'"'"'s'
 assert_contains "$HOOK_OUT" 'unpushed commits from an earlier session' 'it is reported as an earlier session'"'"'s'
 

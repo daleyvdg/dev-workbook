@@ -37,10 +37,7 @@ fi
 # these whatever their age, so they are work for the run on a vault too young to have anything
 # stale. Same interpreter discovery as vault-maintain.sh; any failure just means a count of 0.
 lint_count=0
-PY=""
-for candidate in python3 python; do
-  command -v "$candidate" >/dev/null 2>&1 && { PY="$candidate"; break; }
-done
+PY="$(devwb_python)"
 SCRIPT="${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(dirname "$0")/..}}/hooks/vault_maintain.py"
 if [ -n "$PY" ] && [ -f "$SCRIPT" ]; then
   lint_count="$("$PY" "$SCRIPT" --lint --count "$VAULT" 2>/dev/null | tr -cd '0-9')"

@@ -299,7 +299,7 @@ def classify(rows: list[Row], cands: list[str], code_root: str, unread: bool = F
 
 def git(cwd: str, *args: str) -> str | None:
     try:
-        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=20)
+        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
@@ -311,6 +311,7 @@ def repo_checkouts(start: str) -> tuple[str, list[str]]:
     top = git(start, "rev-parse", "--show-toplevel") if os.path.isdir(start) else None
     if not top:
         return start, [start]
+    top = os.path.normpath(top)     # Windows: git says C:/x, every other path here is C:\x
     cands = [top]
     common = git(start, "rev-parse", "--git-common-dir")
     if common:

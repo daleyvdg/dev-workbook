@@ -71,7 +71,7 @@ def git_dir(vault: Path) -> tuple[Path | None, str]:
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
     try:
         r = subprocess.run(["git", "-C", str(vault), "rev-parse", "--git-common-dir"],
-                           capture_output=True, text=True, timeout=10, env=env, check=False)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, env=env, check=False)
     except (OSError, subprocess.SubprocessError):
         return None, UNKNOWN
     out = r.stdout.strip()
@@ -253,6 +253,8 @@ if __name__ == "__main__":
     #   vault_settings.py <vault> --pending  listed but not approved on this machine
     import sys
 
+    import dev_workbook_paths
+    dev_workbook_paths.lf_stdio()
     if len(sys.argv) > 1:
         s = load(sys.argv[1])
         which = sys.argv[2] if len(sys.argv) > 2 else ""
