@@ -1,0 +1,8 @@
+# Hooks, the CLI and the scripts run under bash and Python on every platform, Windows included
+# (Git Bash). A CRLF checkout breaks bash ("$'\r': command not found") and the CLI's shebang, so
+# text files keep LF in the working tree whatever core.autocrlf says.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.mcpb binary

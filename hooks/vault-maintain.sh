@@ -23,14 +23,7 @@ VAULT="$(resolve_vault)"
 
 # Python 3 is required. If it is absent, do nothing rather than failing loudly —
 # the vault stays valid, the indexes are simply not refreshed this session.
-PY=""
-for candidate in python3 python; do
-  if command -v "$candidate" >/dev/null 2>&1; then
-    PY="$candidate"
-    break
-  fi
-done
-[ -n "$PY" ] || exit 0
+PY="$(devwb_python)" || exit 0
 
 SCRIPT="${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(dirname "$0")/..}}/hooks/vault_maintain.py"
 [ -f "$SCRIPT" ] || exit 0

@@ -12,6 +12,28 @@ set -u
 
 cd "$(dirname "$0")/.." || exit 2
 
+# The suites call python3. On Windows that name is often the Microsoft Store alias, which runs
+# nothing, while python or py is the real one: put a python3 for it first on PATH for this run.
+export PYTHONUTF8="${PYTHONUTF8:-1}"
+# Git Bash: `ln -s` makes a real symlink (Windows allows them with Developer Mode on) or fails,
+# never the silent copy it makes by default.
+case "$(uname -s)" in MINGW*|MSYS*) export MSYS="${MSYS:+$MSYS }winsymlinks:nativestrict" ;; esac
+works() { "$1" -c 'import sys; sys.exit(sys.version_info[0] < 3)' >/dev/null 2>&1; }
+if ! works python3; then
+  for py in python py; do
+    if works "$py"; then
+      shim="$(mktemp -d "${TMPDIR:-/tmp}/devwb-python3.XXXXXX")" || exit 2
+      trap 'rm -rf "$shim"' EXIT
+      real="$(command -v "$py")"
+      printf '#!/bin/sh\nexec "%s" "$@"\n' "$real" > "$shim/python3"
+      chmod +x "$shim/python3"
+      PATH="$shim:$PATH"
+      printf 'note: python3 does not run here; using %s as python3\n' "$real"
+      break
+    fi
+  done
+fi
+
 filter="${1-}"
 suites=()
 for f in tests/test-*.sh tests/test-*.py tests/test-*.mjs; do

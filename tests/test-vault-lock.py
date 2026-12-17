@@ -32,6 +32,7 @@ HOME.mkdir()
 os.environ["HOME"] = str(HOME)
 
 import vault_lock  # noqa: E402
+from _platform import SYMLINKS, WINDOWS, skip  # noqa: E402
 
 PASS = 0
 FAIL: list[str] = []
@@ -104,11 +105,14 @@ path, key = vault_lock.lock_path(v)
 st = v.stat()
 check(path == HOME / ".local/state/dev-workbook/locks" / f"vault-{st.st_dev}-{st.st_ino}.lock",
       "it is vault-<st_dev>-<st_ino>.lock under HOME's state dir", str(path))
-(TMP / "link").symlink_to(v)
-check(vault_lock.lock_path(TMP / "link")[0] == path, "a symlinked vault and its target agree")
+if SYMLINKS:
+    (TMP / "link").symlink_to(v)
+    check(vault_lock.lock_path(TMP / "link")[0] == path, "a symlinked vault and its target agree")
+else:
+    skip("a symlinked vault and its target agree")
 check(vault_lock.lock_path(v / ".")[0] == path, "so does another spelling of the path")
 variant = Path(str(v).swapcase())
-if variant.exists() and variant != v and os.path.samefile(variant, v):
+if variant.exists() and str(variant) != str(v) and os.path.samefile(variant, v):   # WindowsPath == ignores case
     check(vault_lock.lock_path(variant)[0] == path, "a case-variant spelling agrees")
 else:
     print("  (no case-insensitive volume here: case-variant check skipped)")
@@ -124,7 +128,10 @@ for k, val in saved.items():
 check(vault_lock.lock_path(other)[0] != path, "another vault gets another file")
 with vault_lock.locked(v):
     mode = os.stat(path).st_mode & 0o777
-check(mode == 0o600, "the file is mode 0600", oct(mode))
+if WINDOWS:     # no POSIX permission bits: st_mode is always 0o666 for a writable file
+    skip("the file is mode 0600", "Windows has no POSIX file modes")
+else:
+    check(mode == 0o600, "the file is mode 0600", oct(mode))
 check(path.exists(), "and it is never deleted")
 
 section("No home directory")
@@ -145,6 +152,10 @@ NOHOME = (
     "    sys.exit(vault_lock.main(['run', sys.argv[3], '--', 'true']))\n"
 )
 env_nohome = {k: val for k, val in os.environ.items() if k != "HOME"}
+if WINDOWS:     # no pwd: Path.home() falls back to USERPROFILE, then HOMEDRIVE+HOMEPATH
+    NOHOME = NOHOME.replace("import os, pwd, sys\n", "import os, sys\n").replace(
+        "def nobody(*_a): raise KeyError('no passwd entry')\npwd.getpwuid = nobody\n", "")
+    env_nohome = {k: val for k, val in env_nohome.items() if k.upper() not in ("USERPROFILE", "HOMEDRIVE", "HOMEPATH")}
 r = subprocess.run([sys.executable, "-c", NOHOME, str(HOOKS), "locked", str(v)], env=env_nohome,
                    capture_output=True, text=True, timeout=30)
 check(r.stdout.strip() == "OSError", "locked() raises OSError when the home directory cannot be found",
@@ -224,19 +235,30 @@ env0 = {k: val for k, val in os.environ.items() if k != vault_lock.HELD_ENV}
 with vault_lock.locked(v, wait=0.2) as held:
     check(vault_lock.HELD_ENV not in os.environ, "the holder's own environment never carries the variable")
     env, fds = held.child_args(env0)
-    check(env[vault_lock.HELD_ENV] == str(held.fd) and fds == (held.fd,), "the helper builds env and pass_fds")
-    check(run_child(v, env, fds) == "got it", "a child given the descriptor skips the wait")
-    env2, fds2 = vault_lock.child_args(v, env0)
-    check(fds2 == (held.fd,) and env2[vault_lock.HELD_ENV] == str(held.fd), "child_args(vault) finds the hold")
-    out = run_child(v, env)
-    check(out.startswith("busy: vault busy"), "the variable without the descriptor waits as normal", f"{out!r} fd={held.fd}")
-    stray = os.open(other / "stray", os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        wrong = dict(env0, **{vault_lock.HELD_ENV: str(stray)})
-        check(run_child(v, wrong, (stray,)).startswith("busy: vault busy"),
-              "a descriptor for another file waits as normal")
-    finally:
-        os.close(stray)
+    if WINDOWS:     # no pass_fds: the hold passes as token:<hex>, matched against the record
+        token_env = vault_lock.TOKEN_PREFIX + held.token
+        check(bool(held.token) and env[vault_lock.HELD_ENV] == token_env and fds == (),
+              "the helper builds env with the record's token and no descriptors")
+        check(run_child(v, env) == "got it", "a child given the token skips the wait")
+        env2, fds2 = vault_lock.child_args(v, env0)
+        check(fds2 == () and env2[vault_lock.HELD_ENV] == token_env, "child_args(vault) finds the hold")
+        wrong = dict(env0, **{vault_lock.HELD_ENV: vault_lock.TOKEN_PREFIX + "0" * 32})
+        out = run_child(v, wrong)
+        check(out.startswith("busy: vault busy"), "a token the record does not hold waits as normal", repr(out))
+    else:
+        check(env[vault_lock.HELD_ENV] == str(held.fd) and fds == (held.fd,), "the helper builds env and pass_fds")
+        check(run_child(v, env, fds) == "got it", "a child given the descriptor skips the wait")
+        env2, fds2 = vault_lock.child_args(v, env0)
+        check(fds2 == (held.fd,) and env2[vault_lock.HELD_ENV] == str(held.fd), "child_args(vault) finds the hold")
+        out = run_child(v, env)
+        check(out.startswith("busy: vault busy"), "the variable without the descriptor waits as normal", f"{out!r} fd={held.fd}")
+        stray = os.open(other / "stray", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            wrong = dict(env0, **{vault_lock.HELD_ENV: str(stray)})
+            check(run_child(v, wrong, (stray,)).startswith("busy: vault busy"),
+                  "a descriptor for another file waits as normal")
+        finally:
+            os.close(stray)
     env3, fds3 = vault_lock.child_args(other, env0)
     check(fds3 == () and vault_lock.HELD_ENV not in env3, "another vault gets no descriptor")
 check(vault_lock.child_args(v, env0)[1] == (), "outside the lock the helper passes nothing")
@@ -244,16 +266,22 @@ p = hold(v)
 try:
     check(run_child(v, dict(env0, **{vault_lock.HELD_ENV: "9"})).startswith("busy:"),
           "a variable naming a closed descriptor does not skip the wait")
+    if WINDOWS:
+        check(run_child(v, env).startswith("busy:"), "a token from a released hold does not skip the wait")
 finally:
     release(p)
 
 section("The run entry")
 script = HOOKS / "vault_lock.py"
+probe = "import os,sys; fd=int(os.environ['DEVWB_VAULT_LOCK_HELD']); print(os.fstat(fd).st_size >= 0); sys.exit(3)"
+run_name = "it runs the command with the variable and the descriptor, and returns its code"
+if WINDOWS:     # no descriptor to pass: the variable carries a token instead
+    probe = "import os,sys; print(os.environ['DEVWB_VAULT_LOCK_HELD'].startswith('token:')); sys.exit(3)"
+    run_name = "it runs the command with the variable (a token), and returns its code"
 r = subprocess.run([sys.executable, str(script), "run", str(v), "--wait", "2", "--who", "hook", "--",
-                    sys.executable, "-c",
-                    "import os,sys; fd=int(os.environ['DEVWB_VAULT_LOCK_HELD']); print(os.fstat(fd).st_size >= 0); sys.exit(3)"],
+                    sys.executable, "-c", probe],
                    capture_output=True, text=True, env=env0)
-check(r.returncode == 3 and r.stdout.strip() == "True", "it runs the command with the variable and the descriptor, and returns its code",
+check(r.returncode == 3 and r.stdout.strip() == "True", run_name,
       f"{r.returncode} {r.stdout!r} {r.stderr!r}")
 p = hold(v, "rename")
 try:
@@ -263,10 +291,13 @@ try:
           "it exits 75 when busy, and says so on stderr", f"{r.returncode} {r.stderr!r}")
 finally:
     release(p)
-r = subprocess.run([sys.executable, str(script), "run", str(v), "--wait", "2", "--",
-                    sys.executable, "-c", "import os,signal; os.kill(os.getpid(), signal.SIGTERM)"],
-                   capture_output=True, text=True, env=env0)
-check(r.returncode == 143, "a command killed by a signal reads as the shell's 128+N", str(r.returncode))
+if WINDOWS:     # os.kill there is TerminateProcess with the signal number as exit code: no signal deaths
+    skip("a command killed by a signal reads as the shell's 128+N", "Windows has no signal deaths")
+else:
+    r = subprocess.run([sys.executable, str(script), "run", str(v), "--wait", "2", "--",
+                        sys.executable, "-c", "import os,signal; os.kill(os.getpid(), signal.SIGTERM)"],
+                       capture_output=True, text=True, env=env0)
+    check(r.returncode == 143, "a command killed by a signal reads as the shell's 128+N", str(r.returncode))
 r = subprocess.run([sys.executable, str(script), "run", str(TMP / "nowhere"), "--", "true"],
                    capture_output=True, text=True, env=env0)
 check(r.returncode == 2, "a missing vault exits 2", str(r.returncode))
@@ -316,6 +347,11 @@ def broken(*_a, **_k):
 
 
 vault_lock._flock = broken
+if WINDOWS:     # no flock there: the seam is msvcrt.locking, which _try_lock calls instead
+    import types
+    real_msvcrt = vault_lock.msvcrt
+    vault_lock.msvcrt = types.SimpleNamespace(LK_NBLCK=real_msvcrt.LK_NBLCK, LK_UNLCK=real_msvcrt.LK_UNLCK,
+                                              locking=broken)
 try:
     try:
         with vault_lock.locked(v, wait=0.2):
@@ -326,10 +362,15 @@ try:
         check(exc.errno == errno.EIO, "a flock error other than 'busy' propagates as the OSError")
 finally:
     vault_lock._flock = real
+    if WINDOWS:
+        vault_lock.msvcrt = real_msvcrt
 
 section("A killed holder")
 p = hold(v)
-os.kill(p.pid, signal.SIGKILL)
+if WINDOWS:     # no SIGKILL: Popen.kill is TerminateProcess
+    p.kill()
+else:
+    os.kill(p.pid, signal.SIGKILL)
 p.wait(timeout=10)
 try:
     with vault_lock.locked(v, wait=5):

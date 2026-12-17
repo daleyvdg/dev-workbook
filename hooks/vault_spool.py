@@ -45,6 +45,7 @@ from pathlib import Path, PurePosixPath
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import dev_workbook_paths  # noqa: E402
 import vault_lock  # noqa: E402
 import vault_settings  # noqa: E402
 
@@ -67,7 +68,7 @@ APPEND_NOTE = re.compile(r"(^|/)Log/[^/]+\.md$|(^|/)ProgressLog\.md$")
 
 def spool_root() -> Path:
     base = os.environ.get("XDG_STATE_HOME", "").strip()
-    return (Path(base) if base else Path.home() / ".local" / "state") / "dev-workbook" / "spool"
+    return (Path(base) if base else dev_workbook_paths.home() / ".local" / "state") / "dev-workbook" / "spool"
 
 
 def session_id() -> str | None:
@@ -172,6 +173,12 @@ def stage(vault: Path, rel: str, sid: str | None = None) -> tuple[Path | None, s
 
 
 def pid_alive(pid: object) -> bool:
+    if vault_lock.WINDOWS:      # os.kill(pid, 0) would end the process there, not probe it
+        try:
+            n = int(pid)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return False
+        return n > 0 and vault_lock.windows_pid_alive(n)
     try:
         os.kill(int(pid), 0)  # type: ignore[arg-type]
     except (TypeError, ValueError, ProcessLookupError):
@@ -209,7 +216,7 @@ def busy(vault: Path) -> str | None:
                         ("REVERT_HEAD", "a revert")):
         try:
             r = subprocess.run(["git", "-C", str(vault), "rev-parse", "--git-path", state],
-                               capture_output=True, text=True, timeout=10)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         except (OSError, subprocess.TimeoutExpired):
             return None
         if r.returncode == 0 and r.stdout.strip():
@@ -459,4 +466,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    dev_workbook_paths.lf_stdio()
     sys.exit(main())

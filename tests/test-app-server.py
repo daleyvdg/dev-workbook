@@ -18,6 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from _platform import SYMLINKS, WINDOWS, skip  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "app" / "server.py"
 PY = os.environ.get("DEVWB_TEST_PYTHON") or sys.executable
@@ -168,7 +170,7 @@ def make_vault(name: str) -> Path:
     (ws / "ProgressLog.md").write_text("# Progress log\n\n- **[[Alpha/Log/2026-11-20|2026-11-20]]** — newest\n")
     (ws / "Log" / "2026-11-20.md").write_text("---\ntype: log\ndate: 2026-11-20\n---\n\n# 2026-11-20\n\n- **Did:** newest work\n")
     (v / "Resources").mkdir()
-    (v / "Resources" / "Note.md").write_text("# Note\n\nbody\n")
+    (v / "Resources" / "Note.md").write_bytes(b"# Note\n\nbody\n")     # bytes: Windows text mode would write \r\n
     return v
 
 
@@ -181,7 +183,8 @@ def vault_env(v: Path) -> dict:
 section("read tools")
 v = make_vault("read")
 (v / "secret.txt").write_text("x")
-(v / "Resources" / "Link.md").symlink_to(v / "Resources" / "Note.md")
+if SYMLINKS:
+    (v / "Resources" / "Link.md").symlink_to(v / "Resources" / "Note.md")
 (TMP / "outside.md").write_text("outside")
 r = session([INIT, call(1, "list_workspaces"), call(2, "workspace_brief", workspace="Projects/Alpha"),
              call(3, "read_note", path="Resources/Note.md"), call(4, "read_note", path="Resources/Note.md"),
@@ -201,8 +204,13 @@ check("ship the thing" in brief and "ALPHA-1" in brief and "newest work" in brie
 n = payload(r[3])
 check(n["text"] == "# Note\n\nbody\n" and len(n["version"]) == 64 and n["version"] == payload(r[4])["version"],
       "read_note returns the text and a stable version", str(n))
-check(all(r[i]["result"]["isError"] for i in (5, 6, 7, 8)),
-      "read_note refuses a symlink, an escaping path, a non-.md file and an absolute path")
+if SYMLINKS:
+    check(all(r[i]["result"]["isError"] for i in (5, 6, 7, 8)),
+          "read_note refuses a symlink, an escaping path, a non-.md file and an absolute path")
+else:
+    skip("read_note refuses a symlink, an escaping path, a non-.md file and an absolute path")
+    check(all(r[i]["result"]["isError"] for i in (6, 7, 8)),
+          "read_note refuses an escaping path, a non-.md file and an absolute path")
 check(r[9]["result"]["isError"] and r[10]["result"]["isError"], "a missing workspace or note is a tool error")
 r = session([INIT, call(1, "list_workspaces")], env={"DEVWB_VAULT": str(TMP / "no-such-vault")})
 check(r[1]["result"]["isError"] and "not available here" in text(r[1]), "no vault: every tool says it is not available here",
@@ -215,7 +223,8 @@ v = make_vault("write")
 (v / "TasksArchive.md").write_text("# Tasks Archive\n")
 (v / ".dev-workbook.json").write_text('{"unmanaged": ["HouseStyles"]}')
 (v / "HouseStyles").mkdir()
-(v / "Resources" / "Linked.md").symlink_to(TMP / "outside.md")
+if SYMLINKS:
+    (v / "Resources" / "Linked.md").symlink_to(TMP / "outside.md")
 note = v / "Projects" / "Alpha" / "Overview.md"
 old = payload(session([INIT, call(1, "read_note", path="Projects/Alpha/Overview.md")], env=vault_env(v))[1])["version"]
 r = session([INIT,
@@ -248,6 +257,9 @@ for i, what in ((5, "a generated index, in any case"), (6, "a log note (closeout
                 (7, "ProgressLog.md"), (8, "TasksArchive.md"), (9, "an unmanaged folder"),
                 (10, "a folder the session-end commit doesn't publish"), (11, "a symlink"), (12, ".git"),
                 (13, "a missing version (it must be given, null to create)"), (14, "non-string content")):
+    if i == 11 and not SYMLINKS:        # no link was made: call 11 just creates Resources/Linked.md
+        skip(f"refused: {what}")
+        continue
     check(r[i]["result"]["isError"], f"refused: {what}", text(r[i]))
 check(not r[15]["result"]["isError"], "a Log folder outside a workspace is an ordinary folder", text(r[15]))
 check(not (v / "Elsewhere").exists() and not list(v.rglob(".devwb-*")), "a refusal writes nothing, and no temp file is left")
@@ -288,6 +300,23 @@ check(r[3]["result"]["isError"] and "date" in text(r[3]), "a bad request is refu
 import threading  # noqa: E402
 import time  # noqa: E402
 
+
+
+def stub_cli(stub: Path) -> Path:
+    """What DEVWB_APP_CLI names for a #!/bin/bash stub: the stub itself, except on Windows, which
+    cannot run a #! script. There it is LF-only, calls this Python (python3 is the Store stub) and
+    runs through a .cmd wrapper with Git Bash."""
+    if not WINDOWS:
+        return stub
+    sys.path.insert(0, str(ROOT / "hooks"))
+    from dev_workbook_paths import bash_exe
+    py = Path(sys.executable).as_posix()
+    stub.write_bytes(stub.read_bytes().replace(b"\r\n", b"\n").replace(b"python3 ", f"'{py}' ".encode()))
+    wrapper = stub.with_name(stub.name + ".cmd")
+    wrapper.write_bytes(f'@"{bash_exe()}" "{stub}" %*\r\n'.encode())
+    return wrapper
+
+
 STUB = TMP / "stub-cli"
 STUB.write_text(f"""#!/bin/bash
 # Records start/end (with timestamps) to $STUB_LOG and delegates everything else to the real CLI.
@@ -303,6 +332,7 @@ case "$1" in
 esac
 """)
 STUB.chmod(0o755)
+STUB = stub_cli(STUB)
 
 
 class Client:
@@ -396,13 +426,16 @@ c.ask(call(1, "write_note", path="Resources/A.md", content="a\n", version=None))
 rc = c.close()
 check(ends(log) == 1 and rc == 0, "stdin closing (the app quitting) runs the pending end")
 
-v, env = sync_env("sync-term", DEVWB_APP_IDLE_MINUTES="10")
-log = Path(env.pop("_log"))
-c = Client(env)
-c.ask(call(1, "write_note", path="Resources/A.md", content="a\n", version=None))
-c.p.terminate()
-c.p.wait(30)
-check(ends(log) == 1, "SIGTERM runs the pending end")
+if WINDOWS:     # terminate() is TerminateProcess there: no signal reaches the server to handle
+    skip("SIGTERM runs the pending end", "Windows has no SIGTERM to send")
+else:
+    v, env = sync_env("sync-term", DEVWB_APP_IDLE_MINUTES="10")
+    log = Path(env.pop("_log"))
+    c = Client(env)
+    c.ask(call(1, "write_note", path="Resources/A.md", content="a\n", version=None))
+    c.p.terminate()
+    c.p.wait(30)
+    check(ends(log) == 1, "SIGTERM runs the pending end")
 
 
 v, env = sync_env("sync-fail", STUB_MODE="fail")
@@ -577,6 +610,7 @@ check((v / "Resources/UsesSpent.md").read_text() == "See [[Used]].\n" and "rewro
 FAILSTUB = TMP / "fail-cli"
 FAILSTUB.write_text("#!/bin/bash\ncase \"$1\" in start|end) exit 0 ;; *) echo \"rename_note: boom from the cli\" >&2; exit 1 ;; esac\n")
 FAILSTUB.chmod(0o755)
+FAILSTUB = stub_cli(FAILSTUB)
 r = session([INIT, call(1, "rename_note", path="Resources/Used.md", new_path="Resources/Used2.md")],
             env={**vault_env(v), "DEVWB_APP_CLI": str(FAILSTUB)})
 check(r[1]["result"]["isError"] and "boom from the cli" in text(r[1]) and (v / "Resources/Used.md").exists(),
@@ -615,9 +649,11 @@ esac
 exec python3 "{ROOT / 'bin' / 'dev-workbook'}" "$@"
 """)
 ARGS_STUB.chmod(0o755)
+ARGS_STUB = stub_cli(ARGS_STUB)
 FAIL_STUB = TMP / "fail-stub"
 FAIL_STUB.write_text("#!/bin/bash\ncase \"$1\" in start|end) exit 0 ;; *) echo 'scan exploded' >&2; exit 1 ;; esac\n")
 FAIL_STUB.chmod(0o755)
+FAIL_STUB = stub_cli(FAIL_STUB)
 args_log = TMP / "args.log"
 senv = {**vault_env(v), "DEVWB_APP_CLI": str(ARGS_STUB), "ARGS_LOG": str(args_log)}
 r = session([INIT, call(1, "scan_workspace", workspace="Projects/Kitchen"), call(2, "scan_workspace"),
@@ -677,6 +713,7 @@ esac
 exec python3 "{ROOT / 'bin' / 'dev-workbook'}" "$@"
 """)
 SPLIT_STUB.chmod(0o755)
+SPLIT_STUB = stub_cli(SPLIT_STUB)
 split_log = TMP / "split.log"
 penv = {**vault_env(v), "DEVWB_APP_CLI": str(SPLIT_STUB), "ARGS_LOG": str(split_log)}
 r = session([INIT, req(1, "tools/list"), call(2, "find_splits", workspace="projects/kitchen"),

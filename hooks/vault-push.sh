@@ -115,7 +115,7 @@ fi
 if [ -z "${1-}" ]; then
   unset DEVWB_COMMITTED
   commit_wait="$(wait_or_default "${DEVWB_COMMIT_LOCK_WAIT-}" 10)"
-  run_locked "$VAULT" "$commit_wait" vault-push bash "$0" commit
+  run_locked "$VAULT" "$commit_wait" vault-push "${BASH:-bash}" "$0" commit
   rc=$?
   case "$rc" in
     0|3|4) ;;

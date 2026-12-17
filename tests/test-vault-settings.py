@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 
 import vault_settings as vset  # noqa: E402
+from _platform import SYMLINKS, skip  # noqa: E402
 
 PASS = 0
 FAIL: list[str] = []
@@ -76,10 +77,13 @@ check(s.unmanaged == ("Acme",) and len(s.warnings) == 2, "duplicates (in any let
 
 v = vault_with(json.dumps({"unmanaged": ["Acme"]}))
 (v / "linked.json").write_text(json.dumps({"unmanaged": ["Other"]}), encoding="utf-8")
-(v / vset.FILE).unlink()
-(v / vset.FILE).symlink_to(v / "linked.json")
-s = vset.load(v)
-check(s.unmanaged == () and len(s.warnings) == 1, "a symlinked settings file is refused", repr(s))
+if SYMLINKS:
+    (v / vset.FILE).unlink()
+    (v / vset.FILE).symlink_to(v / "linked.json")
+    s = vset.load(v)
+    check(s.unmanaged == () and len(s.warnings) == 1, "a symlinked settings file is refused", repr(s))
+else:
+    skip("a symlinked settings file is refused")
 
 print("names, files and shapes")
 
@@ -92,9 +96,12 @@ check(s.unmanaged == ("Acme_", "A") and len(s.warnings) == 2, "leading or traili
 
 v = vault_with(json.dumps({"unmanaged": ["Linked", "Real"]}))
 (v / "Real").mkdir()
-(v / "Linked").symlink_to(v / "Real")
-s = vset.load(v)
-check(s.unmanaged == ("Real",) and any("symlink" in w for w in s.warnings), "a symlinked folder is refused", repr(s))
+if SYMLINKS:
+    (v / "Linked").symlink_to(v / "Real")
+    s = vset.load(v)
+    check(s.unmanaged == ("Real",) and any("symlink" in w for w in s.warnings), "a symlinked folder is refused", repr(s))
+else:
+    skip("a symlinked folder is refused")
 
 for label, content in (("deeply nested", "[" * 100000), ("not UTF-8", None)):
     v = vault_with(content)
@@ -200,10 +207,14 @@ check(vset.load(vault_with(None)) == vset.EMPTY, "no settings file: empty, witho
 
 record = Path(subprocess.run(["git", "-C", str(v), "rev-parse", "--absolute-git-dir"], capture_output=True,
                              text=True, check=True).stdout.strip()) / vset.APPROVED
-record.unlink()
-record.symlink_to(v / "elsewhere")
-approved, err = vset.approve(v)
-check(err is not None and not (v / "elsewhere").exists(), "approve refuses to write through a symlinked record", repr(err))
+if SYMLINKS:
+    record.unlink()
+    record.symlink_to(v / "elsewhere")
+    approved, err = vset.approve(v)
+    check(err is not None and not (v / "elsewhere").exists(), "approve refuses to write through a symlinked record",
+          repr(err))
+else:
+    skip("approve refuses to write through a symlinked record")
 
 print("dev-workbook unmanaged")
 CLI = [sys.executable, str(ROOT / "bin" / "dev-workbook"), "unmanaged", "--vault"]

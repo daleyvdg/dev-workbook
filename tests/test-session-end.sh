@@ -139,6 +139,9 @@ assert_empty "$out" '--detach prints nothing'
 wait_pushed "$v" "$old" >/dev/null
 
 # Teardown signals the hook's process group. The job runs in its own and must survive it.
+if on_windows; then
+  skip 'the push survives SIGTERM to the hook process group' 'Windows has no process groups to signal'
+else
 v="$(build_vault end-killpg)"
 slow_remote "$v" 2
 printf 'written this session\n' >> "$v/Projects/Note.md"
@@ -152,6 +155,7 @@ signal.signal(signal.SIGTERM, signal.SIG_IGN)
 os.killpg(0, signal.SIGTERM)
 ' "$HOOKS/session-end.sh"
 if wait_pushed "$v" "$old"; then ok 'the push survives SIGTERM to the hook process group'; else nope 'the push survives SIGTERM to the hook process group'; fi
+fi
 
 # A push failure in the background has no stdout to go to; it reaches the next session start.
 v="$(build_vault end-relay)"
@@ -210,7 +214,7 @@ stage_note() {
 # The ending session names itself on stdin; its spool goes into its own exit commit, even though
 # its process (here, this shell) is still alive when the hook runs.
 v="$(build_vault end-spool)"
-stage_note "$v" bg-session-1 "$$" Projects/Alpha/Notes/FromBackground.md $'# From background\n'
+stage_note "$v" bg-session-1 "$(os_pid $$)" Projects/Alpha/Notes/FromBackground.md $'# From background\n'
 old="$(remote_head "$v")"
 printf '{"session_id":"bg-session-1","hook_event_name":"SessionEnd"}' \
   | detach_env "$v" bash "$HOOKS/session-end.sh" --detach >/dev/null 2>&1
@@ -226,7 +230,7 @@ sh -c 'exit 0' &
 gone=$!
 wait "$gone"
 stage_note "$v" bg-session-2 "$gone" Projects/Alpha/Notes/Orphan.md $'# Orphan\n'
-stage_note "$v" bg-session-3 "$$" Projects/Alpha/Notes/StillRunning.md $'# Running\n'
+stage_note "$v" bg-session-3 "$(os_pid $$)" Projects/Alpha/Notes/StillRunning.md $'# Running\n'
 run_hook vault-pull.sh "$v"
 assert_file_exists "$v/Projects/Alpha/Notes/Orphan.md" 'session start applies an ended session'"'"'s spool'
 assert_contains "$HOOK_OUT" 'applied 1 note(s) from background session' 'and says so'

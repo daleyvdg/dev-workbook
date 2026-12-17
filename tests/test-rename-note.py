@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import rename_note as rn  # noqa: E402
+from _platform import SYMLINKS, skip  # noqa: E402
 
 _HOME = tempfile.mkdtemp(prefix="dev-workbook-home.")   # a private home: the vault lock file lives under it
 os.environ["HOME"] = _HOME
@@ -166,7 +167,8 @@ try:
     outside = tmp / "outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("key\n")
-    (v / "Projects/Alpha/Shared").symlink_to(outside)
+    if SYMLINKS:
+        (v / "Projects/Alpha/Shared").symlink_to(outside)
     before = {p: p.read_bytes() for p in v.rglob("*.md")}
     for old_p, new_p, why in [
         ("Projects/Alpha/Decisions/UseOldHost.md", "../outside/Stolen.md", "a .. target"),
@@ -176,6 +178,9 @@ try:
         ("../outside/secret.txt", "Resources/Pulled.md", "a .. source"),
         ("Projects/Alpha/Decisions/UseOldHost.md", ".git/Hidden.md", "a dot-directory target"),
     ]:
+        if "symlink" in why and not SYMLINKS:
+            skip(f"{why}: refused")
+            continue
         try:
             rn.rename(v, old_p, new_p)
             check(False, f"{why}: refused")
@@ -183,7 +188,8 @@ try:
             check(True, f"{why}: refused")
     check(before == {p: p.read_bytes() for p in v.rglob("*.md")} and sorted(x.name for x in outside.iterdir()) == ["secret.txt"],
           "nothing moved in or out, and no link rewritten")
-    (v / "Projects/Alpha/Shared").unlink()
+    if SYMLINKS:
+        (v / "Projects/Alpha/Shared").unlink()
 
     section("A failed move rewrites no link")
     write(v / "-n.md", "# dash\n")
@@ -286,8 +292,11 @@ try:
     write(v / ".hidden/H.md", "[[use-old-host]]\n")
     check(not any(x.startswith(("HouseStyles", ".hidden")) for x in sum(rn.referrers(v, OLD), [])),
           "unmanaged folders and dot-directories are not scanned")
-    (v / "Resources/Link.md").symlink_to(v / "Resources/Elsewhere.md")
-    check("Resources/Link.md" not in sum(rn.referrers(v, OLD), []), "a symlinked note is not scanned")
+    if SYMLINKS:
+        (v / "Resources/Link.md").symlink_to(v / "Resources/Elsewhere.md")
+        check("Resources/Link.md" not in sum(rn.referrers(v, OLD), []), "a symlinked note is not scanned")
+    else:
+        skip("a symlinked note is not scanned")
 
     section("referrers: an ambiguous link counts only when conservative")
     SH = "Projects/Alpha/Threads/shared-name.md"

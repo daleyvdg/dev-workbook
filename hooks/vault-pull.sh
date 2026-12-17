@@ -28,12 +28,9 @@ claim_version() {
   local py script
   script="${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(dirname "$0")/..}}/hooks/vault_maintain.py"
   [ -f "$script" ] || return 0
-  for py in python3 python; do
-    if command -v "$py" >/dev/null 2>&1; then
-      "$py" "$script" --claim "$VAULT" 2>/dev/null
-      return 0
-    fi
-  done
+  py="$(devwb_python)" || return 0
+  "$py" "$script" --claim "$VAULT" 2>/dev/null
+  return 0
 }
 
 # Need git; if absent, stay silent.
@@ -191,7 +188,7 @@ else
   if [ -z "$mw" ]; then
     rc=124      # out of time: the fast-forward is not started
   else
-    run_locked "$VAULT" "$mw" vault-pull bash "$0" merge "$target"
+    run_locked "$VAULT" "$mw" vault-pull "${BASH:-bash}" "$0" merge "$target"
     rc=$?
     case "$rc" in
       0|3|75|12[89]|1[3-9][0-9]|2[0-9][0-9]) ;;

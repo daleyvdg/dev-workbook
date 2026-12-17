@@ -17,6 +17,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from _platform import SYMLINKS, skip  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 BIN = str(ROOT / "bin" / "dev-workbook")
 
@@ -374,20 +376,24 @@ b2 = tree(v2)
 r = run(v2, pay())
 check(r.returncode == 3 and "Tasks Archive.md" in r.stderr and "is missing" not in r.stderr and tree(v2) == b2,
       "only a legacy Tasks Archive.md: refuses naming it, writes nothing", r.stderr)
-v3 = vault("refuse-link")
 import shutil  # noqa: E402
-shutil.rmtree(v3 / "Projects" / "Alpha" / "Log")
-(v3 / "Projects" / "Alpha" / "Log").symlink_to(TMP / "outside-log")
-r = run(v3, pay())
-check(r.returncode == 3 and "outside the vault" in r.stderr and not list((TMP / "outside-log").iterdir()), "refuses a target that resolves outside the vault", r.stderr)
-v4 = vault("refuse-inner-link")
-(v4 / "Projects" / "Other" / "Log").mkdir(parents=True)
-shutil.rmtree(v4 / "Projects" / "Alpha" / "Log")
-(v4 / "Projects" / "Alpha" / "Log").symlink_to(v4 / "Projects" / "Other" / "Log")
-b4 = tree(v4)
-r = run(v4, pay())
-check(r.returncode == 3 and "symlink" in r.stderr and tree(v4) == b4 and not list((v4 / "Projects" / "Other" / "Log").iterdir()),
-      "refuses a target reached through a symlink inside the vault", r.stderr)
+if SYMLINKS:
+    v3 = vault("refuse-link")
+    shutil.rmtree(v3 / "Projects" / "Alpha" / "Log")
+    (v3 / "Projects" / "Alpha" / "Log").symlink_to(TMP / "outside-log")
+    r = run(v3, pay())
+    check(r.returncode == 3 and "outside the vault" in r.stderr and not list((TMP / "outside-log").iterdir()), "refuses a target that resolves outside the vault", r.stderr)
+    v4 = vault("refuse-inner-link")
+    (v4 / "Projects" / "Other" / "Log").mkdir(parents=True)
+    shutil.rmtree(v4 / "Projects" / "Alpha" / "Log")
+    (v4 / "Projects" / "Alpha" / "Log").symlink_to(v4 / "Projects" / "Other" / "Log")
+    b4 = tree(v4)
+    r = run(v4, pay())
+    check(r.returncode == 3 and "symlink" in r.stderr and tree(v4) == b4 and not list((v4 / "Projects" / "Other" / "Log").iterdir()),
+          "refuses a target reached through a symlink inside the vault", r.stderr)
+else:
+    skip("refuses a target that resolves outside the vault")
+    skip("refuses a target reached through a symlink inside the vault")
 r = run(v, pay(), "--bogus")
 check(r.returncode == 3, "refuses an unknown argument")
 

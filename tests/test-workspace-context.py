@@ -22,6 +22,7 @@ sys.path[:0] = [str(ROOT / "hooks"), str(ROOT / "scripts")]
 
 import dev_workbook_paths as paths  # noqa: E402
 import workspace_context as wc  # noqa: E402
+from _platform import SYMLINKS, WINDOWS, skip  # noqa: E402
 
 PASS = 0
 FAIL: list[str] = []
@@ -244,10 +245,14 @@ r = run(v, wt, CODE)
 check(r["match"] == "path" and r["workspace"] == "Projects/Alpha", "a linked worktree matches its main checkout", str(r))
 check(r["repo"] == str(wt.resolve()), "repo reports the worktree itself")
 
-link_root = TMP / "link-root"
-link_root.symlink_to(CODE)
-check(run(v, alpha, link_root)["match"] == "path", "a symlinked code root still matches")
-check(run(v, link_root / "alpha", CODE)["match"] == "path", "a repo reached through a symlink still matches")
+if SYMLINKS:
+    link_root = TMP / "link-root"
+    link_root.symlink_to(CODE)
+    check(run(v, alpha, link_root)["match"] == "path", "a symlinked code root still matches")
+    check(run(v, link_root / "alpha", CODE)["match"] == "path", "a repo reached through a symlink still matches")
+else:
+    skip("a symlinked code root still matches")
+    skip("a repo reached through a symlink still matches")
 sub = alpha / "sub" / "dir"
 sub.mkdir(parents=True)
 check(run(v, sub, CODE)["repo"] == str(alpha.resolve()), "from a subdirectory the repo is the toplevel")
@@ -489,6 +494,12 @@ check(r["vault_from"] == "env" and r["vault_ok"] == "no", "DEVWB_VAULT at a miss
 section("code_root_source agrees with resolve_code_root")
 # ---------------------------------------------------------------------------
 
+def rooted(p: str) -> str:
+    """An absolute config value. On Windows a path needs a drive to be absolute (and `/v` would read
+    as Git Bash's spelling of drive V:), so the POSIX values get one there."""
+    return "C:" + p if WINDOWS else p
+
+
 def tier(expect: str, name: str) -> None:
     check(paths.code_root_source() == expect, f"{name}: {paths.code_root_source()}")
 
@@ -496,24 +507,24 @@ def tier(expect: str, name: str) -> None:
 tier("default", "nothing set")
 check(paths.resolve_code_root() == HOME / "code", "default resolves to ~/code")
 (HOME / ".claude").mkdir()
-(HOME / ".claude" / "code-root").write_text("/legacy\n")
+(HOME / ".claude" / "code-root").write_text(rooted("/legacy") + "\n")
 tier("legacy", "~/.claude/code-root")
-check(str(paths.resolve_code_root()) == "/legacy", "legacy tier value")
+check(str(paths.resolve_code_root()) == str(Path(rooted("/legacy"))), "legacy tier value")
 (TMP / "xdg" / "claudesidion").mkdir(parents=True)
-(TMP / "xdg" / "claudesidion" / "code-root").write_text("/old-config\n")
+(TMP / "xdg" / "claudesidion" / "code-root").write_text(rooted("/old-config") + "\n")
 tier("legacy-config", "claudesidion config")
-check(str(paths.resolve_code_root()) == "/old-config", "legacy-config tier value")
+check(str(paths.resolve_code_root()) == str(Path(rooted("/old-config"))), "legacy-config tier value")
 (TMP / "xdg" / "dev-workbook").mkdir()
-(TMP / "xdg" / "dev-workbook" / "code-root").write_text("/new-config\n")
+(TMP / "xdg" / "dev-workbook" / "code-root").write_text(rooted("/new-config") + "\n")
 tier("config", "dev-workbook config")
-check(str(paths.resolve_code_root()) == "/new-config", "config tier value")
-os.environ["CODE_ROOT"] = "/from-env"
+check(str(paths.resolve_code_root()) == str(Path(rooted("/new-config"))), "config tier value")
+os.environ["CODE_ROOT"] = rooted("/from-env")
 tier("env", "CODE_ROOT")
-check(str(paths.resolve_code_root()) == "/from-env", "env tier value")
+check(str(paths.resolve_code_root()) == str(Path(rooted("/from-env"))), "env tier value")
 os.environ.pop("CODE_ROOT")
 check(paths.vault_source() == "default", "vault_source: nothing set")
-(TMP / "xdg" / "dev-workbook" / "vault").write_text("/v\n")
-check(paths.vault_source() == "config" and str(paths.resolve_vault()) == "/v", "vault_source: config")
+(TMP / "xdg" / "dev-workbook" / "vault").write_text(rooted("/v") + "\n")
+check(paths.vault_source() == "config" and str(paths.resolve_vault()) == str(Path(rooted("/v"))), "vault_source: config")
 os.environ["OBSIDIAN_VAULT"] = "/legacy-env"
 check(paths.vault_source() == "env", "vault_source: OBSIDIAN_VAULT is env")
 os.environ.pop("OBSIDIAN_VAULT")

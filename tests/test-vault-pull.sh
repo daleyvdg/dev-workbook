@@ -236,35 +236,33 @@ bash "$lone/vault-pull.sh" merge </dev/null >/dev/null 2>&1
 assert_eq 3 "$?" 'merge phase without lib.sh: exits 3, not 0'
 
 # Without Python the lock wrapper cannot run: the fast-forward still happens, unlocked.
-nopy="$TEST_TMP/nopy-bin"
-mkdir -p "$nopy"
-for c in bash sh env git cat date sed tr head mkdir rm mktemp sleep kill find grep dirname pkill wc printf uname basename awk cut sort ls; do
-  p="$(command -v "$c" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "$nopy/$c"
-done
+tools_only "$TEST_TMP/nopy-bin" bash sh env git cat date sed tr head mkdir rm mktemp sleep kill find grep dirname pkill wc printf uname basename awk cut sort ls
 v="$(remote_ahead pull-nopy)"
-HOOK_OUT="$(env -i PATH="$nopy" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$nopy/bash" "$HOOKS/vault-pull.sh" 2>&1)"
+HOOK_OUT="$(env -i ${OS_ENV[@]+"${OS_ENV[@]}"} PATH="$TOOLS_PATH" HOME="$TEST_TMP/home.$$" DEVWB_VAULT="$v" "$TOOLS_BASH" "$HOOKS/vault-pull.sh" 2>&1)"
 assert_eq "$(gitq "$v" rev-parse origin/main)" "$(gitq "$v" rev-parse HEAD)" 'Python off PATH: the fast-forward still happens'
 
 # The merge phase closes the lock descriptor before git runs, so what git starts never holds the flock.
 v="$(remote_ahead pull-leak)"
 hooks_dir="$TEST_TMP/pull-leak.githooks"
 mkdir -p "$hooks_dir"
+py_hooks="$(native_path "$HOOKS")"; py_record="$(native_path "$TEST_TMP/pull-leak.record")"
 cat > "$hooks_dir/post-merge" <<EOF
 #!/usr/bin/env python3
 import os, sys
-sys.path.insert(0, "$HOOKS")
+sys.path.insert(0, "$py_hooks")
 import vault_lock
 from pathlib import Path
 lock = os.stat(vault_lock.lock_path(Path(os.getcwd()))[0])
 leaked = []
-for name in os.listdir("/dev/fd"):
+# Windows has no /dev/fd and no descriptor passing: there the variable is the whole hand-off.
+for name in (os.listdir("/dev/fd") if os.path.isdir("/dev/fd") else []):
     try:
         st = os.fstat(int(name))
     except (OSError, ValueError):
         continue
     if (st.st_dev, st.st_ino) == (lock.st_dev, lock.st_ino):
         leaked.append(name)
-with open("$TEST_TMP/pull-leak.record", "w") as f:
+with open("$py_record", "w", newline="\\n") as f:
     f.write("env=%s fds=%s\n" % (os.environ.get("DEVWB_VAULT_LOCK_HELD", "unset"), ",".join(leaked) or "none"))
 EOF
 chmod +x "$hooks_dir/post-merge"

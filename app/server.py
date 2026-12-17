@@ -70,12 +70,15 @@ def cli(*args: str, stdin: str | None = None, on_timeout: str = "",
     writers it runs (rename, delete, closeout and the hooks under it) take no second wait for it."""
     override = os.environ.get("DEVWB_APP_CLI", "").strip()
     argv = [override] if override else [sys.executable, str(CLI)]
-    extra: dict = {}
+    # No input: the null device, never the server's own stdin. That is the app's JSON-RPC pipe, and on
+    # Windows a child that inherits it cannot even start while the main thread is reading it, so an
+    # idle push from the timer thread would wait for the next request.
+    extra: dict = {} if stdin is not None else {"stdin": subprocess.DEVNULL}
     if lock is not None:
         extra["env"], extra["pass_fds"] = lock.held.child_args()
     try:
         return subprocess.run([*argv, *args], input=stdin, capture_output=True,
-                              text=True, timeout=CLI_TIMEOUT, cwd=str(ROOT), **extra)
+                              text=True, encoding="utf-8", errors="replace", timeout=CLI_TIMEOUT, cwd=str(ROOT), **extra)
     except subprocess.TimeoutExpired:
         raise ToolError(f"dev-workbook {args[0]} timed out after {CLI_TIMEOUT}s{on_timeout}") from None
     except (OSError, ValueError) as e:      # ValueError: a NUL byte or other bad argument
@@ -90,7 +93,7 @@ APP_SURFACE = ROOT / "skills" / "manage-project-workspaces" / "reference" / "app
 
 def skill_files() -> list[str]:
     skills = ROOT / "skills"
-    return sorted(str(p.relative_to(skills)) for p in skills.glob("*/**/*.md") if p.is_file())
+    return sorted(p.relative_to(skills).as_posix() for p in skills.glob("*/**/*.md") if p.is_file())
 
 
 def guide(args: dict) -> str:
@@ -701,7 +704,8 @@ def minutes(name: str, default: float) -> float:
 
 def git_out(v: Path, *args: str) -> str | None:
     try:
-        r = subprocess.run(["git", "-C", str(v), *args], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["git", "-C", str(v), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
@@ -1001,11 +1005,13 @@ def send(msg: dict) -> None:
 def serve() -> None:
     import signal
 
+    paths.lf_stdio()
     def stop(_sig: int, _frame: object) -> None:
         raise SystemExit(0)
 
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, stop)
+    for name in ("SIGTERM", "SIGHUP"):           # Windows has no SIGHUP
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stop)
     try:
         for line in sys.stdin:
             try:
