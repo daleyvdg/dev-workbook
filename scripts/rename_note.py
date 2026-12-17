@@ -93,8 +93,16 @@ def notes(vault: Path, archived: bool = False):
         yield p, rel
 
 
-def workspace_of(rel: Path) -> Path | None:
-    return Path(*rel.parts[:2]) if rel.parts[0] == "Projects" and len(rel.parts) > 2 else None
+def workspace_of(rel: Path, vault: Path | None = None) -> Path | None:
+    """`Projects/<name>` for a note inside a workspace, or `Projects/<group>/<name>` when `<name>`
+    sits in a group folder (one that is not a workspace itself); None outside Projects/."""
+    if rel.parts[0] != "Projects" or len(rel.parts) <= 2:
+        return None
+    if vault is not None and len(rel.parts) > 3 \
+            and not (vault / Path(*rel.parts[:2]) / ".vault-config.json").is_file() \
+            and (vault / Path(*rel.parts[:3]) / ".vault-config.json").is_file():
+        return Path(*rel.parts[:3])
+    return Path(*rel.parts[:2])
 
 
 def nfc(s: str) -> str:
@@ -148,7 +156,7 @@ class Matcher:
     def __init__(self, vault: Path, old: str):
         self.rel = rel = Path(old)
         self.name = rel.stem
-        self.ws = workspace_of(rel)
+        self.ws = workspace_of(rel, vault)
         # By name, not rglob(name): a name holding `[`, `*` or `?` is a glob pattern to rglob.
         self.forms = name_forms(self.name)
         # Every note the vault's links can resolve to — Archived/ included, since links still reach it.

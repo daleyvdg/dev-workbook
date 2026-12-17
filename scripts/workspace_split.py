@@ -78,7 +78,7 @@ def check_topic(vault: Path, arg: str) -> Path:
     ws = ws_scan.check_workspace(vault, arg)
     projects = ws_scan.projects_dir(vault)
     rows = {ws_scan.folded(r.workspace.split("/", 1)[1]) for r in ws_scan.topic_rows(vault)}
-    if ws.parent != projects or ws_scan.folded(ws.name) not in rows:
+    if ws_scan.folded(ws.relative_to(projects).as_posix()) not in rows:
         raise Refusal(f"{arg!r} is not a topic workspace: it has no row under `## Topic workspaces` in "
                       "Projects/WorkspaceIndex.md, and only a topic workspace can be split")
     return ws

@@ -25,23 +25,31 @@ The same applies in Step 2: scaffolding a **workspace** into an existing `Projec
 
 To scaffold:
 
-1. Create `$DEVWB_VAULT/Projects/<Repo>/` — the repo's name in PascalCase (`garden-planner` → `GardenPlanner`) — and, inside it, the folders from [structure.md](structure.md): `Tickets/`, `Epics/`, `Playbooks/`, `Research/`, `Notes/`, `Decisions/`, `Threads/`, `Diagrams/`, `Log/`. **Create each on first use, never empty** — an empty folder is noise in the sidebar and tells the reader nothing.
+1. Create `$DEVWB_VAULT/Projects/<Repo>/` — the repo's name in PascalCase (`garden-planner` → `GardenPlanner`) — or, in a vault that groups its workspaces, `Projects/<Group>/<Repo>/` (see **Group folders** below); and, inside it, the folders from [structure.md](structure.md): `Tickets/`, `Epics/`, `Playbooks/`, `Research/`, `Notes/`, `Decisions/`, `Threads/`, `Diagrams/`, `Log/`. **Create each on first use, never empty** — an empty folder is noise in the sidebar and tells the reader nothing.
 2. Create `Overview.md` from the template in [templates/overview.md](templates/overview.md) — what the repo is, current focus, next up, the repo path relative to the code root, links to external trackers.
 3. Create `ProgressLog.md` (template: [templates/progress-log.md](templates/progress-log.md)) as a **one-line-per-day index**, not a stack of entries. The detail lives in `Log/<date>.md`.
 4. Write `.vault-config.json` from the template in [templates/vault-config.md](templates/vault-config.md) — this file is what marks the workspace structured; nothing else does. A new workspace has no content to derive topics from, so start with `"topics": {}` and add them as subjects emerge. The indexes work from day one; the TopicIndex is simply empty until there are topics.
 
 The folder skeleton is **fixed by the contract**, not configured here — every workspace uses the same folder names and the same document types, and skills may rely on that. What stays per-project is the **vocabulary**: `topics`, `min_hits`, `title_weight`, and optionally `root_notes`.
 
-5. Add the row to `WorkspaceIndex.md` (format: [templates/index.md](templates/index.md)). Record the repo's path **relative to the code root** (just `<repo>` for a repo sitting directly in it); use an absolute path only for a repo outside the root.
+5. Add the row to `WorkspaceIndex.md` (format: [templates/index.md](templates/index.md)); a grouped workspace's link carries its group, `[[Work/GardenPlanner/Overview]]`. Record the repo's path **relative to the code root** (just `<repo>` for a repo sitting directly in it); use an absolute path only for a repo outside the root.
 
 **Growing the topic vocabulary.** Add a topic once three or four notes would carry it — earlier and it is noise, later and the index has a gap. Each topic needs specific patterns; one matching a common English word tags half the workspace and makes the index useless. After editing `.vault-config.json`, the next session-end hook run re-derives topics across every note.
+
+## Group folders
+
+A vault may sort its workspaces one level deeper, into group folders under `Projects/` — say `Projects/Work/` and `Projects/Personal/`. A group folder holds workspaces and is never one itself: it has no `.vault-config.json`, `Overview.md` or notes of its own. One level only; `Projects/<Group>/<Sub>/<Name>/` is not a workspace.
+
+- **Which layout:** the vault is grouped when `Projects/` holds folders with no `.vault-config.json` of their own that contain workspaces. Otherwise scaffold flat, and never create the first group folder unasked.
+- **Which group:** follow the user's own instructions (their CLAUDE.md or the vault README often say, e.g. by the repo's remote). With no rule, ask, naming the groups that exist.
+- **Everywhere else** the workspace is `Projects/<Group>/<Name>`: pass that to `--workspace`, and link its notes as `[[<Group>/<Name>/…]]` where a bare link would be ambiguous. Flat and grouped workspaces can sit side by side.
 
 ## Topic workspaces (no repo)
 
 A **topic workspace** holds ongoing work that has no code repo: a subject or project the user keeps coming back to, often from the Claude desktop app, where it's the only record connecting separate chats.
 
 - **Create one only when the user asks** for a workspace for a named topic, and none in the index fits. Confirm the name first.
-- **Same layout as Step 2**, in `Projects/<Name>/`: folders on first use, `ProgressLog.md`, `.vault-config.json`, and the Overview in its topic form, which has `**About:**` where a repo has its path ([templates/topic-workspace.md](templates/topic-workspace.md)).
+- **Same layout as Step 2**, in `Projects/<Name>/` (or `Projects/<Group>/<Name>/` in a grouped vault): folders on first use, `ProgressLog.md`, `.vault-config.json`, and the Overview in its topic form, which has `**About:**` where a repo has its path ([templates/topic-workspace.md](templates/topic-workspace.md)).
 - **Index it in the Topic workspaces section** of `WorkspaceIndex.md` (same template). Add the section if the index has none. **Never in the repo table:** a row with no repo path breaks repo matching.
 - **Using one:** topic rows never match a repo, so they are used only when the user names one. Pass it as `--workspace Projects/<Name>` to `dev-workbook brief` and `dev-workbook closeout`; its brief has no commit facts.
 

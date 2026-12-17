@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print what a read of the workspace needs ("what's next", "where did we leave off") in one call.
 
-    workspace_brief.py [--vault PATH] [--repo PATH] [--workspace Projects/<Name>]
+    workspace_brief.py [--vault PATH] [--repo PATH] [--workspace Projects/[<Group>/]<Name>]
 
 The first line is `key=value` like `dev-workbook context` (same quoting, `-` for none):
 
@@ -152,10 +152,11 @@ def freshness(out: dict[str, str]) -> None:
 # --- the command -----------------------------------------------------------------------------
 
 def check_workspace(vault: Path, arg: str) -> str:
-    """`Projects/<name>` if it is a structured workspace inside the vault; ValueError otherwise."""
-    name = arg[len("Projects/"):] if arg.startswith("Projects/") else ""
-    if not name or not wc.SAFE_NAME.fullmatch(name) or ".." in name:
-        raise ValueError("--workspace must be Projects/<name>")
+    """`Projects/<name>` (or `Projects/<group>/<name>`) if it is a structured workspace inside the
+    vault; ValueError otherwise."""
+    name = arg[len("Projects/"):].rstrip("/") if arg.startswith("Projects/") else ""
+    if not name or not wc.paths.safe_workspace_name(name):
+        raise ValueError("--workspace must be Projects/<name> or Projects/<group>/<name>")
     target = vault_spool.inside(vault, f"Projects/{name}")
     if target is None:
         raise ValueError("--workspace resolves outside the vault")

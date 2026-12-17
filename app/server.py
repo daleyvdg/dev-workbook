@@ -410,11 +410,15 @@ def case_split(v: Path, rel: str) -> str | None:
 
 
 def workspace_exists(v: Path, name: str) -> bool:
-    """Projects/<name> is a workspace, spelled as it is on disk: a rename into 'projects/alpha'
-    must not split one workspace into two case spellings."""
+    """Projects/<name> (or Projects/<group>/<name>) is a workspace, spelled as it is on disk: a
+    rename into 'projects/alpha' must not split one workspace into two case spellings."""
+    cur = v / "Projects"
     try:
-        return name in {p.name for p in (v / "Projects").iterdir()} \
-            and (v / "Projects" / name / ".vault-config.json").is_file()
+        for part in name.split("/"):
+            if part not in {p.name for p in cur.iterdir()}:
+                return False
+            cur = cur / part
+        return (cur / ".vault-config.json").is_file()
     except OSError:
         return False
 
@@ -444,7 +448,8 @@ def rename_note(args: dict) -> dict:
     if dparts[0].casefold() == "projects" and len(dparts) < 3:
         raise ToolError(f"{quote(dst)} is not inside a workspace: a note under Projects/ goes in "
                         "Projects/<Workspace>/")
-    if dparts[0].casefold() == "projects" and not workspace_exists(v, dparts[1]):
+    if dparts[0].casefold() == "projects" and not workspace_exists(v, dparts[1]) \
+            and not (len(dparts) > 3 and workspace_exists(v, f"{dparts[1]}/{dparts[2]}")):
         raise ToolError(f"{quote(dst)} is in {quote('Projects/' + dparts[1])}, which is not an existing workspace "
                         "(check list_workspaces for the exact name)")
     dry = args.get("dry_run") is True

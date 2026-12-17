@@ -2,7 +2,7 @@
 """Do the mechanical part of a close-out in one call: the day's log, the ProgressLog line and the
 TasksArchive row.
 
-    workspace_closeout.py [--vault PATH] [--repo PATH] [--workspace Projects/<Name>] [--commit] [--dry-run]
+    workspace_closeout.py [--vault PATH] [--repo PATH] [--workspace Projects/[<Group>/]<Name>] [--commit] [--dry-run]
 
 The clauses arrive as JSON on stdin, never as shell arguments, so backticks, `$` and apostrophes
 in them are never run or mangled by a shell:
@@ -243,7 +243,7 @@ def merge_log(old: str | None, date: str, req: dict) -> tuple[str, dict[str, int
 
 def merge_progress(old: str | None, name: str, date: str, headline: str) -> str:
     entry = f"- **[[{name}/Log/{date}|{date}]]** — {headline}"
-    lines = (old if old is not None else PROGRESS_NEW.format(project=name)).split("\n")
+    lines = (old if old is not None else PROGRESS_NEW.format(project=leaf(name))).split("\n")
     lead = re.compile(r"^- (?:\*\*)?\[\[(?:[^\]|]*/)?Log/" + date + r"[|\]]|^- \*\*" + date + r"\*\*")
     same = next((i for i, ln in enumerate(lines) if lead.match(ln)), None)   # the bullet's leading link or date
     if same is not None:
@@ -267,8 +267,20 @@ def merge_progress(old: str | None, name: str, date: str, headline: str) -> str:
 
 # --- TasksArchive ----------------------------------------------------------------------------
 
+def leaf(name: str) -> str:
+    """The workspace's own folder: `Foo` for `Foo` and for `Work/Foo`."""
+    return name.rsplit("/", 1)[-1]
+
+
+def overview_link(name: str) -> str:
+    """A pattern for a link to the workspace's Overview, by its name or, for a grouped workspace,
+    by its own folder alone: a link written before the workspace moved into a group still counts."""
+    names = sorted({re.escape(name), re.escape(leaf(name))}, key=len, reverse=True)
+    return r"\[\[(?:Projects/)?(?:" + "|".join(names) + r")/Overview"
+
+
 def find_alias(text: str, name: str) -> str | None:
-    m = re.search(r"\[\[(?:Projects/)?" + re.escape(name) + r"/Overview\|([^\]|]+)\]\]", text)
+    m = re.search(overview_link(name) + r"\|([^\]|]+)\]\]", text)
     return m.group(1) if m else None
 
 
@@ -296,7 +308,7 @@ def month_range(lines: list[str], ys: int, ye: int, mon: str, year: int) -> tupl
 
 
 def merge_archive(old: str, d: datetime.date, name: str, project: str | None, clause: str) -> tuple[str, list[str]]:
-    alias = project or find_alias(old, name) or name
+    alias = project or find_alias(old, name) or leaf(name)
     link = f"[[{name}/Overview|{alias}]]"
     mon, detail = MONTHS[d.month - 1], []
     lines = old.split("\n")
@@ -338,7 +350,7 @@ def merge_archive(old: str, d: datetime.date, name: str, project: str | None, cl
     else:
         stop = next((i for i in range(ph + 1, me) if lines[i].startswith(("|", "#"))), me)
         area = range(ph + 1, stop)
-        target = re.compile(r"\[\[(?:Projects/)?" + re.escape(name) + r"/Overview[|\]#\\]")
+        target = re.compile(overview_link(name) + r"[|\]#\\]")
         if not any(target.search(lines[i]) for i in area):
             last = next((i for i in reversed(area) if lines[i].strip()), None)
             if last is None:

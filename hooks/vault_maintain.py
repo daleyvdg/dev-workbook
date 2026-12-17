@@ -54,6 +54,7 @@ from typing import Callable, Iterator
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import dev_workbook_paths  # noqa: E402
 import vault_lock  # noqa: E402
 import vault_settings  # noqa: E402
 
@@ -1177,6 +1178,8 @@ class VaultNames:
     # Notes in folders listed as unmanaged (vault_settings.py): a link resolves to one only by its
     # full vault path, so a template can never make a bare link ambiguous or trip a duplicate name.
     unmanaged_paths: set = field(default_factory=set)
+    # Workspaces that sit in a group folder, as `Projects/<Group>/<Name>` (see workspace_of).
+    grouped: frozenset = frozenset()
 
     @classmethod
     def scan(cls, vault: Path) -> "VaultNames":
@@ -1193,7 +1196,9 @@ class VaultNames:
                 continue
             stems[p.stem].append(rel.as_posix())
             paths.add(rel.with_suffix("").as_posix())
-        return cls(dict(stems), paths, suffix_counts(paths), outside)
+        grouped = frozenset(d.relative_to(vault).as_posix() for d in dev_workbook_paths.workspace_dirs(vault)
+                            if d.parent != vault / "Projects")
+        return cls(dict(stems), paths, suffix_counts(paths), outside, grouped)
 
     def matches(self, target: str) -> int:
         """How many notes a link target names."""
@@ -1203,7 +1208,7 @@ class VaultNames:
         """Whether notes of this name sit in more than one workspace — allowed, but a bare link
         to the name is then ambiguous."""
         hits = [p for s, ps in self.stems.items() if s.lower() == stem.lower() for p in ps]
-        return len({w for w in map(workspace_of, hits) if w}) > 1
+        return len({w for w in (workspace_of(h, self.grouped) for h in hits) if w}) > 1
 
     def resolves(self, target: str) -> bool:
         """Whether a link target names some note — bare by stem, or by a trailing path."""
@@ -1243,9 +1248,12 @@ def pascal_problem(name: str) -> str | None:
     return None
 
 
-def workspace_of(rel: str) -> str | None:
-    """The workspace folder a vault-relative path sits in, or None outside `Projects/<name>/`."""
+def workspace_of(rel: str, grouped: frozenset = frozenset()) -> str | None:
+    """The workspace folder a vault-relative path sits in (`<name>`, or `<group>/<name>` for one of
+    the `grouped` workspaces), or None outside `Projects/`."""
     parts = rel.split("/")
+    if len(parts) > 3 and "/".join(parts[:3]) in grouped:
+        return f"{parts[1]}/{parts[2]}"
     return parts[1] if len(parts) > 2 and parts[0] == "Projects" else None
 
 
@@ -1378,10 +1386,11 @@ def lint_findings(root: Path, cfg: Config, notes: list[Note], names: VaultNames,
             # Workspaces may share a name — links between them are qualified with the
             # workspace path. A clash inside one workspace, or with a note outside every
             # workspace, still makes a bare link ambiguous where it is meant to be the default.
-            here = workspace_of(mine)
+            here = workspace_of(mine, names.grouped)
             others = [
                 p for p in names.stems.get(n.name, [])
-                if p != mine and not (here and workspace_of(p) and workspace_of(p) != here)
+                if p != mine and not (here and workspace_of(p, names.grouped)
+                                      and workspace_of(p, names.grouped) != here)
             ]
             if others:
                 report(n, "dup-name", "also at " + ", ".join(others[:3])

@@ -17,6 +17,7 @@ to REFUSED, a path that can never exist. Keep this and lib.sh in step: the tests
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 
@@ -96,3 +97,43 @@ def code_root_source() -> str:
     `env`, `config`, `legacy-config` (the pre-3.0 claudesidion dir), `legacy` (~/.claude/code-root)
     or `default`."""
     return _source(("CODE_ROOT",), "code-root", "code-root")
+
+
+# --- workspace names ---------------------------------------------------------------------------
+#
+# A workspace is a folder under Projects/ holding a .vault-config.json: `Projects/<Name>/`, or one
+# group folder deeper, `Projects/<Group>/<Name>/` (say `Work/` and `Personal/`). A group folder is
+# never a workspace itself. Its name, relative to Projects/, is `<Name>` or `<Group>/<Name>`.
+
+# Skills splice a workspace name into shell commands and paths, so each segment is word
+# characters, dots, dashes and spaces, and never `..`.
+WORKSPACE_SEGMENT = re.compile(r"\w[\w. -]*\Z")
+MAX_WORKSPACE_SEGMENTS = 2
+
+
+def safe_workspace_name(name: str) -> bool:
+    """Whether `name` (relative to Projects/) is `<Name>` or `<Group>/<Name>` of safe segments."""
+    parts = name.split("/")
+    return (1 <= len(parts) <= MAX_WORKSPACE_SEGMENTS and ".." not in name
+            and all(WORKSPACE_SEGMENT.fullmatch(p) for p in parts))
+
+
+def workspace_dirs(vault: Path) -> list[Path]:
+    """Every workspace folder under Projects/: its direct children holding a .vault-config.json,
+    and the children of the other folders (the groups) that hold one. Symlinks and dot-folders are
+    skipped, as they are everywhere else."""
+    out: list[Path] = []
+
+    def children(d: Path) -> list[Path]:
+        try:
+            return sorted(c for c in d.iterdir()
+                          if not c.name.startswith(".") and not c.is_symlink() and c.is_dir())
+        except OSError:
+            return []
+
+    for child in children(vault / "Projects"):
+        if (child / ".vault-config.json").is_file():
+            out.append(child)
+        else:
+            out += [g for g in children(child) if (g / ".vault-config.json").is_file()]
+    return out

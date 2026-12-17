@@ -82,7 +82,7 @@ In short: every note is PascalCase, **area first, kind last**, and never repeats
 | log | `YYYY-MM-DD` | `2026-08-19` |
 | structural | fixed | `Overview`, `ProgressLog`, `TopicIndex`, `TicketsIndex`, `DecisionsIndex`, `ThreadsIndex`, `TimeTracking` |
 | vault root | fixed | `Projects/WorkspaceIndex`, `TasksArchive` — and any folder `.dev-workbook.json` lists as unmanaged is not ours to name or change |
-| workspace folder | the repo's name | `Projects/Orchard/` (and `Contributions/Orchard.md`) |
+| workspace folder | the repo's name, optionally inside a group folder | `Projects/Orchard/` or `Projects/Work/Orchard/` (and `Contributions/Orchard.md`) |
 
 - **Acronyms are words.** `AdminApiAudit`, `CiPipelineSpec`, `SqlInjectionAudit` — never `AdminAPIAudit`, which hides the word boundary.
 - **No spaces, hyphens, underscores or em dashes** — except the one after a ticket note's number.

@@ -78,20 +78,21 @@ def render(out: dict[str, str]) -> str:
 
 class Row(NamedTuple):
     path: str        # first cell, backticks stripped
-    workspace: str   # Projects/<Name>
+    workspace: str   # Projects/<Name> or Projects/<Group>/<Name>
 
 
 WIKILINK = re.compile(r"\[\[([^\[\]\n]*)\]\]")    # no `[` inside: a run of `[` stays linear
 SEPARATOR = re.compile(r"^:?-+:?$")
 TRIAL_HEADING = re.compile(r"^##\s+trial workspaces\b", re.I)
 TOPIC_HEADING = re.compile(r"^##\s+topic workspaces\s*$", re.I)
-# A workspace name is one folder under Projects/. Skills splice it into shell commands and paths,
-# so anything beyond word characters, dots, dashes and spaces (or a `..`) is not a workspace.
-SAFE_NAME = re.compile(r"\w[\w. -]*\Z")
+# One folder name. Skills splice it into shell commands and paths, so anything beyond word
+# characters, dots, dashes and spaces (or a `..`) is refused. A workspace name is one such folder
+# under Projects/, or a group folder and one under it (paths.safe_workspace_name).
+SAFE_NAME = paths.WORKSPACE_SEGMENT
 
 
 def workspace_of(cells_text: str) -> str | None:
-    """The last `…/Overview` wikilink in the text, as `Projects/<Name>`."""
+    """The last `…/Overview` wikilink in the text, as `Projects/<Name>` or `Projects/<Group>/<Name>`."""
     found = None
     for m in WIKILINK.finditer(cells_text):
         target = re.split(r"\\?\|", m.group(1))[0].split("#")[0].strip()
@@ -101,7 +102,7 @@ def workspace_of(cells_text: str) -> str | None:
             name = target[: -len("/overview")].strip("/")
             if name.startswith("Projects/"):
                 name = name[len("Projects/"):]
-            found = f"Projects/{name}" if SAFE_NAME.fullmatch(name) and ".." not in name else None
+            found = f"Projects/{name}" if paths.safe_workspace_name(name) else None
     return found
 
 
