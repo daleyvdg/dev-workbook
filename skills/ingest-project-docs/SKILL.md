@@ -40,7 +40,7 @@ Ingest progress:
 - [ ] Step 2: Detect the forge (GitHub vs GitLab)
 - [ ] Step 3: Pull tracker context (issues, milestones, PRs/MRs)
 - [ ] Step 4: Gather in-repo docs and temp files
-- [ ] Step 5: Map into the workspace
+- [ ] Step 5: Map into the workspace (ending with the contribution summary)
 - [ ] Step 6: Report the run
 ```
 
@@ -89,12 +89,13 @@ for the full contract.
 - **Diagrams** — a system diagram found in the repo becomes a note in `Diagrams/`: a Mermaid note summarising it with a link back, or, when the vault has the Excalidraw plugin and the source is an Excalidraw file, a drawing.
 - Write only `type`, `status` and the dates. The `vault-maintain` hook derives `project`, `topics`
   and `tags`, and regenerates the indexes.
+- **Contribution summary** — last, after the day's log: follow [summarize-contribution](../summarize-contribution/SKILL.md) (`dev-workbook ref summarize-contribution/SKILL.md` when installed alone) to create `Contributions/<Repo>.md` from the repo's git history plus everything this run ingested, or to update it by its **Updating** rules when it already exists. Keep its Step 5 to one consolidated question. Skip it, and say so, when the user has no authored commits in the repo.
 
 Full mapping table and templates: [reference/sources.md](reference/sources.md).
 
 **Step 6 — Report the run.**
 Tell the user what was ingested, per source, with counts (e.g. "12 open issues, 3 milestones, 2 open
-PRs, README + 4 docs, 1 TODO.md"), and list any source that failed (auth, missing, empty).
+PRs, README + 4 docs, 1 TODO.md"), list any source that failed (auth, missing, empty), and say whether the contribution summary was created, updated or skipped.
 
 If the repo has no graph and `command -v graphify` finds the CLI, end with a one-line offer: running `/graphify` on the repo would map its areas, and a re-ingest would then add an architecture map. Offer it only on a workspace this run created, never run it yourself, and say nothing when graphify isn't installed.
 
