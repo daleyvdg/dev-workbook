@@ -14,6 +14,12 @@ are minor.
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-12-17
+
+### Added
+
+- **Group folders under `Projects/`.** A workspace may now live one level deeper, at `Projects/<Group>/<Name>/` (say `Work/` and `Personal/`), beside flat `Projects/<Name>/` workspaces. A group folder holds workspaces and is never one itself; deeper nesting is still refused. `context`, `brief`, `closeout`, `scan`, `split`, `rename`, the maintain hook's duplicate-name check and the desktop app's rename all accept the grouped form, and index rows link it as `[[<Group>/<Name>/Overview]]`. Close-out aliases a new TasksArchive link by the workspace's own folder and still recognises a link written before the workspace moved into its group. Scaffolding puts a new workspace in a group when the vault has group folders, picking the group from the user's own instructions or asking. Existing flat vaults need no migration.
+
 ## [4.0.0] — 2026-12-17
 
 ### Changed
